@@ -3,3 +3,5 @@ tests/output
 # your own voice, only on your computer
 extension/my-voice.txt
 .env
+# the speech engine: npm run vendor
+extension/vendor

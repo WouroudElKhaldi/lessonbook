@@ -4,6 +4,7 @@ import { askJson } from "../extension/lib/ai.js";
 import { lessonMarkdown } from "../extension/lib/markdown.js";
 import { cleanIdeas, cleanNotes, takeNotes } from "../extension/lib/notes.js";
 import { courseTree, placeLesson, realName, slugs } from "../extension/lib/place.js";
+import { mergeCues, quietPoint, RATE, Recorder, sentences, videoTime } from "../extension/lib/sound.js";
 import { clock, isPartial, parseClock, parseTranscript, splitText, transcriptText } from "../extension/lib/transcript.js";
 
 test("course and lesson come from the address", () => {
@@ -122,4 +123,39 @@ test("the exported file keeps code that contains backticks", () => {
   const md = lessonMarkdown({ title: "T", url: "https://x.dev", course: "C", group: "G", savedAt: "2026-12-15T00:00:00Z", notes, myNotes: "", ideas: [] });
   assert.match(md, /C › G · 2026-12-15/);
   assert.ok(md.includes("````\n```js"));
+});
+
+test("heard minutes are right at x2, after a skip", () => {
+  const marks = [{ sample: 0, t: 10, speed: 2 }, { sample: 5 * RATE, t: 100, speed: 1 }];
+  assert.equal(videoTime(marks, 2 * RATE), 14);
+  assert.equal(videoTime(marks, 7 * RATE), 102);
+});
+
+test("long sound is cut in a silence, and nothing is lost", () => {
+  const sound = new Float32Array(25 * RATE).fill(0.5);
+  sound.fill(0, 22 * RATE, 22.5 * RATE);
+  const cut = quietPoint(sound) / RATE;
+  assert.ok(cut > 22 && cut < 22.5);
+
+  const recorder = new Recorder();
+  let given = 0;
+  for (let second = 0; second < 60; second++) {
+    recorder.mark({ t: second * 2, speed: 2 });
+    const piece = recorder.add(sound.slice(0, RATE));
+    if (!piece) continue;
+    assert.ok(Math.abs(videoTime(piece.marks, 0) - (given / RATE) * 2) < 0.01);
+    given += piece.audio.length;
+  }
+  given += recorder.rest().audio.length;
+  assert.equal(given, 60 * RATE);
+});
+
+test("hearing a part again replaces it", () => {
+  const cue = (t, text) => ({ t, text });
+  assert.deepEqual(mergeCues([cue(1, "a"), cue(5, "old"), cue(9, "c")], [cue(4, "b"), cue(6, "d")]).map((c) => c.text), ["a", "b", "d", "c"]);
+});
+
+test("one long block becomes sentences with their own time", () => {
+  assert.deepEqual(sentences([{ timestamp: [10, null], text: " One. Two?" }], 20), [{ at: 10, text: "One." }, { at: 15, text: "Two?" }]);
+  assert.deepEqual(sentences([{ timestamp: [0, 2], text: " " }], 20), []);
 });

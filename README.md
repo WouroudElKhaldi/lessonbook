@@ -16,7 +16,12 @@ Everything is sorted by **course › group › lesson**, in the platform's own o
 3. Click **Load unpacked** and choose the `extension` folder.
 4. Click the Lessonbook icon, open **Settings**, and paste your [DeepSeek key](https://platform.deepseek.com/api_keys).
 
-There is nothing to build. It needs Chrome 123 or newer.
+It needs Chrome 123 or newer. There is nothing to build, except for one optional step: to let Lessonbook **listen** to videos without captions, install [Node](https://nodejs.org) and run this once in the repo folder, then reload the extension:
+```
+npm install
+npm run vendor
+```
+It copies the speech engine into `extension/vendor`.
 
 ## Use it
 Open a lesson, click the Lessonbook icon, then **Take notes from this page**.
@@ -25,9 +30,15 @@ Open a lesson, click the Lessonbook icon, then **Take notes from this page**.
 |---|---|
 | has captions, or a transcript on the page | Lessonbook reads them |
 | is a player from another website | It asks for your permission first, for that player only |
-| has no captions | You choose: use only the page's text, or paste a transcript (`.srt`, `.vtt` or text) |
+| has no captions | Lessonbook plays the video, listens, and writes down what's said. Or paste a transcript (`.srt`, `.vtt` or text), or use only the page's text |
 
-It can't hear a video or see what's drawn on the screen.
+It can't see what's drawn on the screen.
+
+### Listening
+- Speech becomes text **on your computer**, with Whisper. The sound isn't sent anywhere. The first time, it downloads a speech model of about 80 MB.
+- Play at x1, x1.5 or x2, skip or pause: the minutes in your notes stay right.
+- Turn off "Let me hear it too" and it listens in silence while you do something else. Keep the panel and the lesson's tab open.
+- What it hears is saved as it goes. Close the panel halfway, and you can continue from there.
 
 ## Your data
 - Notes stay in your browser. There is no account, no server and no tracking.
@@ -44,6 +55,7 @@ Keep the notes for yourself: lessons belong to the people who made them.
 | `lib/read-page.js` | Runs inside the lesson: finds the text, the captions and the place in the menu |
 | `lib/place.js` | Course, group and lesson from the address and the page |
 | `lib/transcript.js` | Reads every kind of transcript, and splits long ones |
+| `lib/listen.js`, `lib/sound.js`, `lib/listen-worker.js` | Follows the video, cuts the sound in quiet moments, turns it into text |
 | `lib/notes.js`, `lib/prompts.js` | Detailed notes part by part, then one last question to tie them together |
 | `lib/store.js` | Saving, backup and restore |
 
@@ -57,10 +69,11 @@ npm install
 npm test                                  # the logic
 npx playwright-core install chromium
 npm run test:browser                      # the real extension on a fake course, with a fake AI
+npm run test:listen -- speech.webm "words said in it"   # real listening, slow, not in CI
 ```
 
 ## Your own voice
 Write how you sound in **Settings**, or put it in `extension/my-voice.txt`, which Git ignores.
 
 ## License
-MIT. The fonts, Bricolage Grotesque and JetBrains Mono, are under the [SIL Open Font License](https://openfontlicense.org).
+MIT. The speech engine isn't in this repo. It's [Transformers.js](https://github.com/huggingface/transformers.js) (Apache 2.0) and [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT). The fonts, Bricolage Grotesque and JetBrains Mono, are under the [SIL Open Font License](https://openfontlicense.org).

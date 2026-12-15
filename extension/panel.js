@@ -1,7 +1,9 @@
+import { listen } from "./lib/listen.js";
 import { ideaMarkdown, lessonMarkdown } from "./lib/markdown.js";
 import { findIdeas, takeNotes } from "./lib/notes.js";
 import { courseTree, placeLesson } from "./lib/place.js";
 import { readFrame, seekVideo } from "./lib/read-page.js";
+import { mergeCues } from "./lib/sound.js";
 import * as store from "./lib/store.js";
 import { clock, isPartial, parseClock, parseTranscript } from "./lib/transcript.js";
 
@@ -9,7 +11,8 @@ const view = document.querySelector("#view");
 const status = document.querySelector("#status");
 let lesson = null; // the lesson on screen
 let waiting = null; // a page that was read, but needs an answer before its notes are made
-let running = null; // AbortController while the AI works
+let running = null; // AbortController while the AI works, or while Lessonbook listens
+let listening = null; // the listening screen, while a video is being heard
 
 // ---------- small helpers ----------
 
@@ -81,9 +84,12 @@ async function readLesson() {
   // the captions with the most words win, whether they were in the video or written on the page
   const size = (cues) => cues.reduce((n, c) => n + c.text.length, 0);
   const cues = [top, ...inside].flatMap((f) => [f.cues, parseTranscript(f.transcript)]).sort((a, b) => size(b) - size(a))[0];
+  const withVideo = frames.filter((f) => f.result.hasVideo).sort((a, b) => b.result.duration - a.result.duration)[0];
   const alreadyRead = new Set(inside.map((f) => new URL(f.url).origin));
   return {
     ...top,
+    tabId: tab.id,
+    videoFrame: withVideo?.frameId ?? null,
     text: [top.text, ...inside.filter((f) => !f.hasVideo && f.text.length > 300).map((f) => f.text)].join("\n\n").trim(),
     cues,
     duration: Math.max(...[top, ...inside].map((f) => f.duration)),
@@ -100,7 +106,9 @@ const start = safely(async () => {
   }
   say("Reading the page", "busy");
   const page = await readLesson();
-  if (!page.cues.length && (page.hasVideo || page.players.length)) waiting = { page, why: "captions" };
+  const heard = await store.getHeard(store.lessonId(page.url));
+  if (!page.cues.length && heard.complete) return write({ ...page, cues: heard.cues, heard: true });
+  if (!page.cues.length && (page.hasVideo || page.players.length)) waiting = { page, why: "captions", heard, settings };
   else if (isPartial(page.cues, page.duration)) waiting = { page, why: "part" };
   else return write(page);
   say("");
@@ -145,6 +153,53 @@ const write = safely(async (page) => {
   }
 });
 
+/** Listens to the video in its tab, then writes the notes. */
+const hearVideo = safely(async (page, options) => {
+  const id = store.lessonId(page.url);
+  await store.saveSettings({ ...(await store.getSettings()), ...options });
+  let { cues } = await store.getHeard(id);
+  waiting = null;
+  running = new AbortController();
+  listening = listeningView(options);
+  await show("lesson");
+  say("");
+  let saving = Promise.resolve();
+  const keep = (complete) => {
+    const heard = { cues, complete };
+    saving = saving.then(() => store.saveHeard(id, heard));
+    return saving;
+  };
+  let result;
+  try {
+    result = await listen({
+      tabId: page.tabId,
+      frameId: page.videoFrame,
+      from: cues.at(-1)?.t ?? 0,
+      speed: Number(options.speed),
+      language: options.spoken,
+      audible: options.audible,
+      signal: running.signal,
+      sameLesson: async () => {
+        const url = (await inject(page.tabId, () => location.href).catch(() => [])).find((f) => f.frameId === 0)?.result;
+        return Boolean(url) && store.lessonId(url) === id;
+      },
+      onCues: (fresh) => {
+        cues = mergeCues(cues, fresh);
+        listening?.heard(cues);
+        keep(false).catch(console.error);
+      },
+      onState: (state) => listening?.update(state),
+    });
+    await keep(result.complete);
+  } finally {
+    running = null;
+    listening = null;
+    await show("lesson");
+  }
+  if (!cues.length) throw new Error("I didn't hear anyone speak. Check that the video has sound, then try again.");
+  await write({ ...page, cues, heard: true });
+});
+
 const jump = (time) =>
   safely(async () => {
     const seconds = parseClock(time);
@@ -166,8 +221,86 @@ const jump = (time) =>
 
 // ---------- the lesson screen ----------
 
+const SPEEDS = [["1", "x1"], ["1.5", "x1.5"], ["2", "x2"]];
+const LANGUAGES = [["en", "English"], ["ar", "Arabic"], ["fr", "French"]];
+const picker = (options, value, props = {}) => h("select", props, options.map(([v, text]) => h("option", { value: v, selected: v === String(value) }, text)));
+const minutes = (seconds) => `${Math.max(1, Math.round(seconds / 60))} min`;
+
+function listenForm(page, heard, settings) {
+  const speed = picker(SPEEDS, settings.speed);
+  const spoken = picker(LANGUAGES, settings.spoken);
+  const audible = h("input", { type: "checkbox", checked: settings.audible });
+  const from = heard.cues.at(-1)?.t ?? 0;
+  const left = h("p", { className: "quiet" });
+  const count = () => {
+    left.textContent = page.duration ? `About ${minutes((page.duration - from) / Number(speed.value))} at this speed.` : "";
+  };
+  speed.addEventListener("change", count);
+  count();
+  return h(
+    "div",
+    { className: "stack" },
+    h("p", {}, "I can play it, listen, and write down what the teacher says. It happens on your computer, and the sound isn't sent anywhere."),
+    h("div", { className: "pair" }, h("label", {}, "Video speed", speed), h("label", {}, "They speak", spoken)),
+    h("label", { className: "check" }, audible, "Let me hear it too"),
+    left,
+    button(from ? `Continue listening from ${clock(from)}` : "Listen to the video", () => hearVideo(page, { speed: speed.value, spoken: spoken.value, audible: audible.checked }), "main"),
+    h("p", { className: "quiet" }, "The first time, it downloads a speech tool of about 80 MB."),
+  );
+}
+
+/** The screen while it listens. It's updated in place, twice a second. */
+function listeningView(options) {
+  const title = h("h2", {}, "Getting the speech tool ready");
+  const bar = h("progress", { max: 1, value: 0, "aria-label": "Progress" });
+  const line = h("p", { className: "quiet" });
+  const words = h("p", { className: "prose taught", dir: "auto", hidden: true });
+  let controls = null;
+  const speed = picker(SPEEDS, options.speed, { onchange: () => controls?.setSpeed(Number(speed.value)) });
+  const audible = h("input", { type: "checkbox", checked: options.audible, onchange: () => controls?.hear(audible.checked) });
+  const done = button("Stop here and write my notes", () => controls?.finish(), "main", { disabled: true });
+  const settings = h("div", { className: "stack", hidden: true }, h("label", {}, "Video speed", speed), h("label", { className: "check" }, audible, "Let me hear it too"));
+  const element = h(
+    "section",
+    {},
+    title,
+    bar,
+    line,
+    words,
+    settings,
+    h("div", { className: "row" }, done, button("Cancel", () => running?.abort())),
+    h("p", { className: "quiet" }, "Keep this panel and the lesson's tab open. You can use other tabs. What I hear is saved as we go."),
+  );
+  return {
+    element,
+    heard: (cues) => {
+      words.hidden = false;
+      words.textContent = cues.slice(-2).map((c) => c.text).join(" ");
+      done.disabled = false;
+    },
+    update: (s) => {
+      if (s.step === "loading") {
+        bar.value = s.loaded / s.total;
+        line.textContent = `${Math.round(s.loaded / 1e6)} of ${Math.round(s.total / 1e6)} MB. Only the first time.`;
+      } else if (s.step === "listening") {
+        controls = s;
+        settings.hidden = false;
+        title.textContent = s.paused ? "Press play on the video" : "Listening";
+        bar.value = s.duration ? s.t / s.duration : 0;
+        line.textContent = `${clock(s.t)}${s.duration ? ` of ${clock(s.duration)}` : ""} at x${s.speed}`;
+      } else {
+        settings.hidden = true;
+        done.disabled = true;
+        title.textContent = "Writing down the last words";
+        bar.removeAttribute("value");
+        line.textContent = s.waiting === 1 ? "1 piece left" : `${s.waiting} pieces left`;
+      }
+    },
+  };
+}
+
 /** Before spending anything: what's missing, and the ways to fix it. */
-function questionView({ page, why }) {
+function questionView({ page, why, heard, settings }) {
   const paste = h("textarea", { "aria-label": "Transcript", placeholder: "Paste the transcript here" });
   const file = h("input", {
     type: "file",
@@ -182,12 +315,12 @@ function questionView({ page, why }) {
   return h(
     "section",
     {},
-    h("h2", {}, noCaptions ? "I can't find the words of the video" : "I only have part of the video"),
+    h("h2", {}, noCaptions ? "This video has no captions" : "I only have part of the video"),
     h(
       "p",
       {},
       noCaptions
-        ? "Without them I can write notes from the page's text, but I won't know how the teacher explained things out loud."
+        ? "Without its words, I can't know how the teacher explained things out loud."
         : `The captions stop at ${clock(reached)} of ${clock(page.duration)}. Some players load them while you watch: play the end of the video, then try again.`,
     ),
     page.players.map((origin) =>
@@ -199,6 +332,8 @@ function questionView({ page, why }) {
         "main",
       ),
     ),
+    noCaptions && page.videoFrame !== null && listenForm(page, heard, settings),
+    heard?.cues.length > 0 && button("Write notes from what I already heard", () => write({ ...page, cues: heard.cues, heard: true })),
     h("div", { className: "row" }, button("Try again", start), button(noCaptions ? "Use only the page's text" : "Continue with this part", () => write(page))),
     h(
       "details",
@@ -275,6 +410,7 @@ const field = (label, value, save) => h("label", {}, label, h("input", { value, 
 const part = (title, show, ...content) => show && h("section", {}, h("h2", {}, title), ...content);
 
 function lessonView() {
+  if (listening) return [listening.element];
   if (waiting) return [questionView(waiting)];
   const take = running ? button("Stop", () => running?.abort()) : button("Take notes from this page", start, "main");
   if (!lesson) {
@@ -423,7 +559,7 @@ async function settingsView() {
   const save = async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target));
-    await store.saveSettings({ ...data, key: data.key.trim() });
+    await store.saveSettings({ ...settings, ...data, key: data.key.trim() });
     say("Saved.");
   };
   const restore = async (e) => {

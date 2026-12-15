@@ -1,4 +1,7 @@
 {
+  "files": {
+    "includes": ["**", "!extension/vendor"]
+  },
   "linter": {
     "rules": {
       "style": {

@@ -31,10 +31,10 @@ Rules:
 - ${language(lang)} Keep code and technical names as they are.
 - ${SAFE}`;
 
-export const partMessage = ({ title, kind, text, index, total, known }) =>
+export const partMessage = ({ title, kind, text, index, total, known, heard }) =>
   `Lesson: ${title}
 Part ${index} of ${total}, ${kind === "video" ? "what the teacher says in the video" : "what is written on the page"}.
-${known.length ? `Already noted, don't repeat unless this part adds something new: ${known.join(" · ")}\n` : ""}
+${heard && kind === "video" ? "A speech tool wrote this down, so some words are wrong, mostly names and technical words. Correct them from the context, and leave out what makes no sense.\n" : ""}${known.length ? `Already noted, don't repeat unless this part adds something new: ${known.join(" · ")}\n` : ""}
 <lesson>
 ${text}
 </lesson>`;

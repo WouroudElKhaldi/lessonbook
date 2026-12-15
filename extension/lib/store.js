@@ -15,7 +15,7 @@ const myVoice = () =>
 
 export async function getSettings() {
   const { settings = {} } = await db.get("settings");
-  return { key: "", model: "deepseek-flash", lang: "English", ...settings, voice: settings.voice || (await myVoice()).trim() };
+  return { key: "", model: "deepseek-flash", lang: "English", speed: "1.5", spoken: "en", audible: true, ...settings, voice: settings.voice || (await myVoice()).trim() };
 }
 export const saveSettings = (settings) => db.set({ settings });
 
@@ -35,7 +35,7 @@ export async function renameCourse(lesson, course) {
   const same = lesson.courseId ? (await allLessons()).filter((l) => l.courseId === lesson.courseId) : [lesson];
   await db.set(Object.fromEntries(same.map((l) => [PREFIX + l.id, { ...l, course }])));
 }
-export const deleteLesson = (id) => db.remove(PREFIX + id);
+export const deleteLesson = (id) => db.remove([PREFIX + id, HEARD + id]);
 export async function allLessons() {
   const all = await db.get(null);
   return Object.entries(all)
@@ -43,6 +43,11 @@ export async function allLessons() {
     .map(([, v]) => v)
     .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
+
+// What Lessonbook heard in a video is kept, so a closed panel or new notes never mean listening again.
+const HEARD = "heard:";
+export const getHeard = async (id) => (await db.get(HEARD + id))[HEARD + id] ?? { cues: [], complete: false };
+export const saveHeard = (id, heard) => db.set({ [HEARD + id]: heard });
 
 export const backup = async () => JSON.stringify({ app: "lessonbook", version: 1, lessons: await allLessons() }, null, 2);
 

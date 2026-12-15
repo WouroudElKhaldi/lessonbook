@@ -118,7 +118,7 @@ try {
   await page.goto(`${site}/rest-day`);
   const before = asked.length;
   await click("Take notes from this page");
-  await panel.getByText("I can't find the words of the video").waitFor();
+  await panel.getByText("This video has no captions").waitFor();
   await panel.screenshot({ path: join(shots, "no-captions.png") });
   assert.equal(asked.length, before, "nothing is sent before the answer");
   await panel.getByText("I have the transcript").evaluate((el) => el.click());

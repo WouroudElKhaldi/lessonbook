@@ -38,7 +38,7 @@ function realTime(time, cues) {
 }
 
 /** Lesson in, notes out: every part gets its own detailed notes, then one last question ties them together. */
-export async function takeNotes({ title, text, cues, settings, signal, onStep = () => {}, ask = askJson }) {
+export async function takeNotes({ title, text, cues, heard = false, settings, signal, onStep = () => {}, ask = askJson }) {
   const parts = [
     ...splitText(transcriptText(cues)).map((t) => ({ kind: "video", text: t })),
     ...splitText(text).map((t) => ({ kind: "page", text: t })),
@@ -48,7 +48,7 @@ export async function takeNotes({ title, text, cues, settings, signal, onStep = 
 
   for (const [i, part] of parts.entries()) {
     onStep(parts.length > 1 ? `Understanding the lesson, part ${i + 1} of ${parts.length}` : "Understanding the lesson");
-    const user = partMessage({ title, ...part, index: i + 1, total: parts.length, known: all.concepts.map((c) => c.name) });
+    const user = partMessage({ title, ...part, index: i + 1, total: parts.length, known: all.concepts.map((c) => c.name), heard });
     const found = cleanNotes(await ask({ key, model, signal, system: partPrompt(lang), user }));
     all.concepts.push(...found.concepts.map((c) => ({ ...c, time: part.kind === "video" ? realTime(c.time, cues) : "" })));
     all.terms.push(...found.terms.filter((t) => !all.terms.some((x) => x.term.toLowerCase() === t.term.toLowerCase())));
