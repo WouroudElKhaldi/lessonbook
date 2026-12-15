@@ -91,3 +91,14 @@ details .stack { padding-top: 8px; }
 label.check { display: flex; gap: 8px; align-items: center; min-height: 32px; font-size: 15px; font-weight: 400; }
 label.check input { width: 18px; height: 18px; margin: 0; accent-color: var(--lilac); }
 progress { width: 100%; height: 8px; accent-color: var(--lilac); }
+
+/* the five parts of a lesson: one is open, the others wait */
+.fold { border-top: 1px solid var(--line); }
+.fold + .fold { margin-top: -28px; }
+.fold > summary { display: flex; align-items: center; gap: 10px; min-height: 52px; font-size: 19px; font-weight: 700; list-style: none; }
+.fold > summary::before { content: ""; width: 8px; height: 8px; border: solid var(--lilac); border-width: 0 3px 3px 0; transform: rotate(-45deg); }
+.fold[open] > summary::before { transform: rotate(45deg); }
+.fold > summary span { margin-inline-start: auto; color: var(--quiet); font-size: 14px; font-weight: 400; }
+.fold .inside { display: grid; gap: 24px; padding-bottom: 28px; }
+.fold .inside > * { min-width: 0; }
+.one { font-size: 18px; font-weight: 600; line-height: 1.45; }

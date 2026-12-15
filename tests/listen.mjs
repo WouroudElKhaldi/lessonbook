@@ -1,8 +1,10 @@
 // The slow test: a real video without captions, really played at x2 and really understood by the speech model.
 // It downloads about 80 MB the first time, so it isn't part of CI.
+// The Arabic way goes through a fake Groq: it checks that the sound arrives, not how well it's understood.
+// SPOKEN=ar SPEED=1.5 tests the large model (570 MB). Without them: English at x2.
 // node tests/listen.mjs path/to/speech.webm "a few words" "that are said in it"
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -14,7 +16,6 @@ const root = join(import.meta.dirname, "..");
 const out = join(root, "tests/output");
 const extension = join(out, "extension");
 mkdirSync(out, { recursive: true });
-rmSync(extension, { recursive: true, force: true });
 cpSync(join(root, "extension"), extension, { recursive: true });
 const manifest = JSON.parse(readFileSync(join(extension, "manifest.json"), "utf8"));
 manifest.host_permissions.push("http://localhost/*");
@@ -37,7 +38,7 @@ const open = (flags = []) =>
     headless: true,
     ignoreDefaultArgs: ["--mute-audio"], // a muted browser gives silence to listen to
     viewport: { width: 400, height: 860 },
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, "--autoplay-policy=no-user-gesture-required", ...flags],
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, "--autoplay-policy=no-user-gesture-required", "--enable-unsafe-webgpu", "--enable-gpu", "--ignore-gpu-blocklist", ...flags],
   });
 const getId = async (c) => new URL((c.serviceWorkers()[0] ?? (await c.waitForEvent("serviceworker"))).url()).host;
 let context = await open();
@@ -51,32 +52,51 @@ try {
   const asked = [];
   await context.route("https://api.deepseek.com/**", async (route) => {
     asked.push(route.request().postDataJSON().messages[1].content);
-    const content = JSON.stringify({ bigPicture: "b", concepts: [{ name: "Small steps", explanation: "e", time: "0:30" }] });
+    const content = JSON.stringify({ reason: "Nothing here.", summary: { oneLine: "Small steps." }, bigPicture: "b", concepts: [{ name: "Small steps", explanation: "e", time: "0:30" }] });
     await route.fulfill({ json: { choices: [{ finish_reason: "stop", message: { content } }] } });
+  });
+  await context.route("http://127.0.0.1:4949/**", (route) => route.abort()); // test lessons stay out of your real folder
+  const sounds = [];
+  await context.route("https://api.groq.com/**", async (route) => {
+    sounds.push(route.request().postDataBuffer()?.length ?? 0);
+    await route.fulfill({ json: { segments: [{ start: 0, end: 4, text: "كل سنة مئات ال start up عم تفشل." }] } });
   });
   const page = await context.newPage();
   await page.goto(`http://localhost:${server.address().port}/courses/garden-basics/chapters/small-steps`);
   panel = await context.newPage();
   panel.on("console", (m) => m.type() === "error" && console.error("panel:", m.text()));
   await panel.goto(`chrome-extension://${id}/panel.html`);
-  await panel.evaluate(async () => (await import("./lib/store.js")).saveSettings({ key: "test-key" }));
+  await panel.evaluate(async () => (await import("./lib/store.js")).saveSettings({ key: "test-key", spoken: "en" }));
   console.log("Several processor cores available:", await panel.evaluate(() => crossOriginIsolated));
   const click = (name) => panel.getByRole("button", { name, exact: true }).first().evaluate((el) => el.click());
   await page.bringToFront();
 
   await click("Take notes from this page");
   await panel.getByText("This video has no captions").waitFor();
-  await panel.getByLabel("Video speed").evaluate((el) => (el.value = "2"));
+  await panel.getByLabel("They speak").evaluate((el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event("change"));
+  }, process.env.SPOKEN || "en");
+  await panel.getByLabel("Video speed").evaluate((el, value) => (el.value = value), process.env.SPEED || "2");
   await panel.screenshot({ path: join(out, "listen-question.png"), fullPage: true });
   const started = Date.now();
   await click("Listen to the video");
-  await panel.getByRole("heading", { name: "Listening" }).waitFor({ timeout: 600_000 });
+  await panel.getByRole("heading", { name: "Listening" }).waitFor({ timeout: 1_500_000 });
   console.log(`Speech tool ready after ${Math.round((Date.now() - started) / 1000)} s`);
+  // a busy page misses a few answers: that must not end the listening
+  await panel.evaluate(() => {
+    const real = chrome.scripting.executeScript.bind(chrome.scripting);
+    let left = 3;
+    chrome.scripting.executeScript = (...args) => (left-- > 0 ? Promise.reject(new Error("busy")) : real(...args));
+    window.missed = () => left;
+  });
   await panel.locator(".taught").waitFor({ timeout: 120_000 });
   await panel.screenshot({ path: join(out, "listening.png") });
-  await panel.getByRole("heading", { name: "Small Steps Beat Big Plans" }).waitFor({ timeout: 300_000 });
+  await panel.getByRole("heading", { name: "Small Steps Beat Big Plans" }).waitFor({ timeout: 600_000 });
   console.log(`Notes after ${Math.round((Date.now() - started) / 1000)} s`);
 
+  assert.ok(await panel.evaluate(() => window.missed() <= 0));
+  assert.equal(await panel.getByText("Only part of the video").count(), 0);
   console.log(asked[0]);
   for (const words of expected) assert.ok(asked[0].toLowerCase().includes(words.toLowerCase()), `not heard: ${words}`);
 
@@ -84,6 +104,23 @@ try {
   await click("Take notes from this page");
   await panel.waitForFunction(() => document.querySelector("#status").hidden && document.querySelector(".selected"));
   assert.equal(asked.filter((a) => a.includes("says in the video")).length, 2);
+
+  // the same lesson again, in Arabic with a Groq key
+  await panel.evaluate(async () => {
+    const store = await import("./lib/store.js");
+    await store.saveSettings({ ...(await store.getSettings()), groqKey: "test-groq" });
+  });
+  await click("Listen again");
+  await panel.getByLabel("They speak").evaluate((el) => {
+    el.value = "ar";
+    el.dispatchEvent(new Event("change"));
+  });
+  await panel.screenshot({ path: join(out, "listen-arabic.png"), fullPage: true });
+  await click("Listen to the video");
+  await panel.getByRole("heading", { name: "Listening" }).waitFor();
+  await panel.getByRole("heading", { name: "Small Steps Beat Big Plans" }).waitFor({ timeout: 120_000 });
+  assert.ok(sounds.length === 1 && sounds[0] > 16_000 * 2 * 20, `sound sent: ${sounds}`);
+  assert.ok(asked.some((a) => a.includes("كل سنة مئات ال start up")), "the Arabic words reach the notes");
   console.log("Listening test passed.");
 } catch (e) {
   failed = true;

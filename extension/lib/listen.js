@@ -19,44 +19,27 @@ export function controlVideo(set) {
 }
 
 /**
- * Resolves when the video ends, when `finish` is called, or when the lesson is closed.
+ * Resolves when the video ends, when `finish` is called, or when the lesson is closed. `why` says which one it was.
  * `onCues` gets new words as they are understood, `onState` tells how it's going.
  */
-export async function listen({ tabId, frameId, from, speed, language, audible, signal, sameLesson, onCues, onState }) {
+export async function listen({ tabId, frameId, from, speed, engine, audible, signal, sameLesson, onCues, onState }) {
   const control = async (set = null) => (await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func: controlVideo, args: [set] }))[0]?.result;
 
-  // 1. the speech model, downloaded once
-  const worker = new Worker(new URL("./listen-worker.js", import.meta.url), { type: "module" });
-  const jobs = new Map();
+  let jobs = 0; // pieces of sound that are still being turned into words
   let failure = null;
   let wake = () => {};
-  const ready = Promise.withResolvers();
-  worker.onmessage = ({ data }) => {
-    if (data.type === "loading") onState({ step: "loading", ...data });
-    if (data.type === "ready") ready.resolve();
-    if (data.type === "failed") fail(new Error(`The speech tool stopped: ${data.message}`));
-    if (data.type === "heard") {
-      const { marks } = jobs.get(data.id);
-      jobs.delete(data.id);
-      onCues(data.segments.map((s) => ({ t: videoTime(marks, s.at * RATE), text: s.text })));
-      wake();
-    }
-  };
-  worker.onerror = (e) => fail(new Error(`The speech tool couldn't start: ${e.message || "unknown reason"}`));
-  function fail(error) {
-    failure = error;
-    ready.reject(error);
+  const fail = (error) => {
+    failure ??= error;
     wake();
-  }
-  ready.promise.catch(() => {}); // also thrown below, where it's handled
+  };
   signal.addEventListener("abort", () => fail(signal.reason), { once: true });
 
   let stream;
   const contexts = [];
   let playing = false;
   try {
-    worker.postMessage({});
-    await ready.promise;
+    // 1. the speech tool
+    await Promise.race([engine.ready(), new Promise((_, stop) => signal.addEventListener("abort", () => stop(signal.reason), { once: true }))]);
 
     // 2. the sound of the tab
     try {
@@ -80,18 +63,24 @@ export async function listen({ tabId, frameId, from, speed, language, audible, s
     const tap = new AudioWorkletNode(ears, "tap");
     ears.createMediaStreamSource(stream).connect(tap);
 
-    const recorder = new Recorder();
-    let nextId = 0;
+    const recorder = new Recorder(engine.longest);
     const understand = (piece) => {
       if (!piece || piece.silent) return; // the model invents words when nobody speaks
-      const id = nextId++;
-      jobs.set(id, { marks: piece.marks });
-      worker.postMessage({ id, audio: piece.audio, language }, [piece.audio.buffer]);
+      jobs++;
+      engine
+        .hear(piece.audio)
+        .then((segments) => onCues(segments.map((s) => ({ t: videoTime(piece.marks, s.at * RATE), text: s.text }))))
+        .catch(fail)
+        .finally(() => {
+          jobs--;
+          wake();
+        });
     };
     tap.port.onmessage = ({ data }) => playing && understand(recorder.add(data));
 
     // 3. follow the video until it's over
     let finished = false;
+    let missed = 0;
     const finish = () => {
       finished = true;
       wake();
@@ -101,13 +90,19 @@ export async function listen({ tabId, frameId, from, speed, language, audible, s
     let last = await control({ t: from, speed, play: true });
     if (!last) throw new Error("The video disappeared from the page. Reload the lesson and try again.");
     while (!finished && !failure && stream.active) {
-      onState({ step: "listening", ...last, waiting: jobs.size, finish, hear, setSpeed: (s) => control({ speed: s }) });
+      onState({ step: "listening", ...last, waiting: jobs, finish, hear, setSpeed: (s) => control({ speed: s }) });
       await new Promise((r) => {
         wake = r;
         setTimeout(r, 500);
       });
       const now = (await sameLesson()) ? await control().catch(() => null) : null;
-      if (!now) break; // another lesson or another page: keep what was heard
+      if (!now) {
+        // a page that is busy can miss an answer. Only a long silence means the lesson was closed
+        if (++missed > 3) playing = false;
+        if (missed >= 20) break;
+        continue;
+      }
+      missed = 0;
       playing = !now.paused && !now.ended;
       if (playing) recorder.mark(now);
       last = now;
@@ -119,16 +114,17 @@ export async function listen({ tabId, frameId, from, speed, language, audible, s
     // 4. the words still waiting
     if (await sameLesson()) await control({ play: false }).catch(() => {});
     understand(recorder.rest());
-    while (jobs.size && !failure) {
-      onState({ step: "finishing", waiting: jobs.size });
+    while (jobs && !failure) {
+      onState({ step: "finishing", waiting: jobs });
       await new Promise((r) => {
         wake = r;
       });
     }
     if (failure) throw failure;
-    return { ...last, complete: last.ended || (last.duration > 0 && last.duration - last.t < 15) };
+    const complete = last.ended || (last.duration > 0 && last.duration - last.t < 15);
+    return { ...last, complete, why: finished ? "you" : stream.active ? "closed" : "sound" };
   } finally {
-    worker.terminate();
+    engine.stop();
     sameLesson().then((same) => same && control({ play: false })).catch(() => {});
     for (const track of stream?.getTracks() ?? []) track.stop();
     for (const c of contexts) c.close();

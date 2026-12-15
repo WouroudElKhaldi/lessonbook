@@ -1,3 +1,5 @@
+import { arabicHint, groqEngine, localEngine, pageWords } from "./lib/engines.js";
+import { sendLessons } from "./lib/folder.js";
 import { listen } from "./lib/listen.js";
 import { ideaMarkdown, lessonMarkdown } from "./lib/markdown.js";
 import { findIdeas, takeNotes } from "./lib/notes.js";
@@ -5,7 +7,7 @@ import { courseTree, placeLesson } from "./lib/place.js";
 import { readFrame, seekVideo } from "./lib/read-page.js";
 import { mergeCues } from "./lib/sound.js";
 import * as store from "./lib/store.js";
-import { clock, isPartial, parseClock, parseTranscript } from "./lib/transcript.js";
+import { clock, isPartial, parseClock, parseTranscript, transcriptText } from "./lib/transcript.js";
 
 const view = document.querySelector("#view");
 const status = document.querySelector("#status");
@@ -107,12 +109,26 @@ const start = safely(async () => {
   say("Reading the page", "busy");
   const page = await readLesson();
   const heard = await store.getHeard(store.lessonId(page.url));
-  if (!page.cues.length && heard.complete) return write({ ...page, cues: heard.cues, heard: true });
+  if (!page.cues.length && heard.complete && heard.spoken) return write({ ...page, cues: heard.cues, heard: true, complete: true });
   if (!page.cues.length && (page.hasVideo || page.players.length)) waiting = { page, why: "captions", heard, settings };
   else if (isPartial(page.cues, page.duration)) waiting = { page, why: "part" };
   else return write(page);
   say("");
   await show("lesson");
+});
+
+/** How far we got in the video, when it isn't all of it: "17:40 of 38:12". */
+function reachedOnly({ cues, duration, heard, complete }) {
+  const last = cues.findLast((c) => c.t !== null);
+  const cut = heard ? !complete : isPartial(cues, duration);
+  return cut && last ? `${clock(last.t)}${duration ? ` of ${clock(duration)}` : ""}` : "";
+}
+
+/** Gives the finished lessons to the folder on this computer. Silent when no program is there to take them. */
+const toFolder = safely(async (asked = false) => {
+  const folder = await sendLessons();
+  if (folder) say(`Saved in your folder: ${folder}`);
+  else if (asked) say(folder === null ? "Nothing on this computer is taking lessons right now. Start Lesson Flow, then try again. Or use Download." : "Your folder already has the newest version.", folder === null ? "bad" : "");
 });
 
 const write = safely(async (page) => {
@@ -142,11 +158,22 @@ const write = safely(async (page) => {
       savedAt: new Date().toISOString(),
       from: [page.cues.length && "the video's words", page.text && "the page's text"].filter(Boolean).join(" and "),
       notes,
+      heard: Boolean(page.heard),
+      until: reachedOnly(page),
+      cues: page.cues,
+      text: page.text,
       myNotes: before?.myNotes ?? "", // taking notes again never erases what you wrote
       ideas: before?.ideas ?? [],
+      worth: before?.worth ?? "",
+      sent: false,
     };
     await store.saveLesson(lesson);
+    await show("lesson");
+    say("The notes are ready. Looking for content ideas, keep this panel open.", "busy");
+    const problem = await addIdeas(lesson, running.signal).catch((e) => e);
     say("");
+    await toFolder(); // the rest is worth keeping, even without ideas
+    if (problem) throw problem;
   } finally {
     running = null;
     await show("lesson");
@@ -156,8 +183,11 @@ const write = safely(async (page) => {
 /** Listens to the video in its tab, then writes the notes. */
 const hearVideo = safely(async (page, options) => {
   const id = store.lessonId(page.url);
-  await store.saveSettings({ ...(await store.getSettings()), ...options });
-  let { cues } = await store.getHeard(id);
+  const settings = { ...(await store.getSettings()), ...options };
+  await store.saveSettings(settings);
+  const online = usesGroq(options.spoken, settings);
+  const before = await store.getHeard(id);
+  let cues = before.spoken === options.spoken ? before.cues : []; // words heard in the wrong language are no use
   waiting = null;
   running = new AbortController();
   listening = listeningView(options);
@@ -165,18 +195,21 @@ const hearVideo = safely(async (page, options) => {
   say("");
   let saving = Promise.resolve();
   const keep = (complete) => {
-    const heard = { cues, complete };
+    const heard = { cues, complete, spoken: options.spoken };
     saving = saving.then(() => store.saveHeard(id, heard));
     return saving;
   };
   let result;
+  const awake = await navigator.wakeLock?.request("screen").catch(() => null); // a sleeping laptop hears nothing
   try {
     result = await listen({
       tabId: page.tabId,
       frameId: page.videoFrame,
       from: cues.at(-1)?.t ?? 0,
       speed: Number(options.speed),
-      language: options.spoken,
+      engine: online
+        ? groqEngine({ key: settings.groqKey, language: options.spoken, hint: options.spoken === "ar" ? arabicHint(pageWords(placeLesson(page).title, page.text)) : "" })
+        : localEngine({ language: options.spoken, onLoading: (p) => listening?.update({ ...p, step: "loading" }) }),
       audible: options.audible,
       signal: running.signal,
       sameLesson: async () => {
@@ -192,12 +225,20 @@ const hearVideo = safely(async (page, options) => {
     });
     await keep(result.complete);
   } finally {
+    awake?.release();
     running = null;
     listening = null;
     await show("lesson");
   }
   if (!cues.length) throw new Error("I didn't hear anyone speak. Check that the video has sound, then try again.");
-  await write({ ...page, cues, heard: true });
+  const { complete, why } = result;
+  if (!complete && why !== "you") {
+    waiting = { page, why: "captions", heard: { cues, complete, spoken: options.spoken }, settings };
+    await show("lesson");
+    const reason = why === "sound" ? "Chrome stopped giving me the sound" : "the lesson's page was closed or changed";
+    return say(`I only reached ${clock(result.t)}${result.duration ? ` of ${clock(result.duration)}` : ""}, because ${reason}. What I heard is saved. Open the lesson, click the Lessonbook icon, and continue.`, "bad");
+  }
+  await write({ ...page, cues, heard: true, complete });
 });
 
 const jump = (time) =>
@@ -222,30 +263,39 @@ const jump = (time) =>
 // ---------- the lesson screen ----------
 
 const SPEEDS = [["1", "x1"], ["1.5", "x1.5"], ["2", "x2"]];
-const LANGUAGES = [["en", "English"], ["ar", "Arabic"], ["fr", "French"]];
+const LANGUAGES = [["ar", "Arabic + English"], ["en", "English"], ["fr", "French"]];
 const picker = (options, value, props = {}) => h("select", props, options.map(([v, text]) => h("option", { value: v, selected: v === String(value) }, text)));
+/** English is easy enough for any computer. For the rest, Groq is better, if you chose to add a key. */
+const usesGroq = (spoken, settings) => spoken !== "en" && Boolean(settings.groqKey);
 const minutes = (seconds) => `${Math.max(1, Math.round(seconds / 60))} min`;
 
 function listenForm(page, heard, settings) {
   const speed = picker(SPEEDS, settings.speed);
   const spoken = picker(LANGUAGES, settings.spoken);
   const audible = h("input", { type: "checkbox", checked: settings.audible });
-  const from = heard.cues.at(-1)?.t ?? 0;
   const left = h("p", { className: "quiet" });
+  const where = h("p", { className: "quiet" });
+  const go = button("", () => hearVideo(page, { speed: speed.value, spoken: spoken.value, audible: audible.checked }), "main");
   const count = () => {
+    const from = heard.spoken === spoken.value ? (heard.cues.at(-1)?.t ?? 0) : 0;
+    go.textContent = from ? `Continue listening from ${clock(from)}` : "Listen to the video";
+    where.textContent = usesGroq(spoken.value, settings)
+      ? "The sound is sent to Groq, because you added its key in Settings. A faster speed uses less of its free limit."
+      : `It happens on your computer, and the sound isn't sent anywhere. The first time, it downloads a speech tool of about ${spoken.value === "en" ? "80" : "570"} MB.${spoken.value === "en" ? "" : " x1 or x1.5 gives better notes than x2."}`;
     left.textContent = page.duration ? `About ${minutes((page.duration - from) / Number(speed.value))} at this speed.` : "";
   };
   speed.addEventListener("change", count);
+  spoken.addEventListener("change", count);
   count();
   return h(
     "div",
     { className: "stack" },
-    h("p", {}, "I can play it, listen, and write down what the teacher says. It happens on your computer, and the sound isn't sent anywhere."),
+    h("p", {}, "I can play it, listen, and write down what the teacher says."),
     h("div", { className: "pair" }, h("label", {}, "Video speed", speed), h("label", {}, "They speak", spoken)),
     h("label", { className: "check" }, audible, "Let me hear it too"),
     left,
-    button(from ? `Continue listening from ${clock(from)}` : "Listen to the video", () => hearVideo(page, { speed: speed.value, spoken: spoken.value, audible: audible.checked }), "main"),
-    h("p", { className: "quiet" }, "The first time, it downloads a speech tool of about 80 MB."),
+    go,
+    where,
   );
 }
 
@@ -333,7 +383,7 @@ function questionView({ page, why, heard, settings }) {
       ),
     ),
     noCaptions && page.videoFrame !== null && listenForm(page, heard, settings),
-    heard?.cues.length > 0 && button("Write notes from what I already heard", () => write({ ...page, cues: heard.cues, heard: true })),
+    heard?.spoken && heard.cues.length > 0 && button("Write notes from what I already heard", () => write({ ...page, cues: heard.cues, heard: true })),
     h("div", { className: "row" }, button("Try again", start), button(noCaptions ? "Use only the page's text" : "Continue with this part", () => write(page))),
     h(
       "details",
@@ -372,22 +422,27 @@ function ideaView(idea, owner) {
   const line = (label, text) => text && h("div", {}, h("span", { className: "label" }, label), prose(text));
   const remove = async () => {
     owner.ideas = owner.ideas.filter((i) => i !== idea);
-    await store.saveLesson(owner);
+    await store.saveLesson(Object.assign(owner, { sent: false }));
     await show();
   };
   return h(
     "article",
     { className: "concept" },
     h("h3", { dir: "auto" }, idea.topic),
+    h("p", { className: "quiet", dir: "auto" }, [idea.format, idea.series && `${idea.series}${idea.part && `, part ${idea.part}`}`].filter(Boolean).join(" · ")),
     line("Hook", idea.hook),
     line("Their way", idea.theirWay),
     h("div", { className: "taught" }, line("My way", idea.myWay)),
     line("Why it matters", idea.why),
     idea.beats.length > 0 && h("ol", { dir: "auto" }, idea.beats.map((b) => h("li", {}, b))),
-    line("Format", idea.format),
     line("Check first", idea.check),
     h("div", { className: "row" }, button("Copy", copy(() => ideaMarkdown(idea))), button("Remove", safely(remove), "plain danger")),
   );
+}
+
+async function addIdeas(target, signal) {
+  const { ideas, worth } = await findIdeas({ lesson: target, settings: await store.getSettings(), signal });
+  await store.saveLesson(Object.assign(target, { ideas: [...ideas, ...target.ideas], worth, sent: false }));
 }
 
 const moreIdeas = safely(async () => {
@@ -396,10 +451,9 @@ const moreIdeas = safely(async () => {
   await show("lesson");
   say("Looking for your own way to tell it. Keep this panel open.", "busy");
   try {
-    const found = await findIdeas({ lesson: target, settings: await store.getSettings(), signal: running.signal });
-    target.ideas = [...found, ...target.ideas];
-    await store.saveLesson(target);
+    await addIdeas(target, running.signal);
     say("");
+    await toFolder();
   } finally {
     running = null;
     await show();
@@ -408,6 +462,18 @@ const moreIdeas = safely(async () => {
 
 const field = (label, value, save) => h("label", {}, label, h("input", { value, dir: "auto", onchange: safely((e) => save(e.target.value.trim())) }));
 const part = (title, show, ...content) => show && h("section", {}, h("h2", {}, title), ...content);
+const points = (list) => h("ul", { dir: "auto" }, list.map((x) => h("li", {}, x)));
+const pair = (strong, rest) => [h("strong", {}, strong), rest ? ` ${rest}` : ""];
+
+/** The long parts stay closed until you want them, and stay open while you work on the lesson. */
+const opened = new Set();
+const fold = (title, hint, ...content) =>
+  h(
+    "details",
+    { className: "fold", open: opened.has(title), ontoggle: (e) => opened[e.target.open ? "add" : "delete"](title) },
+    h("summary", {}, title, h("span", {}, hint)),
+    h("div", { className: "inside" }, ...content),
+  );
 
 function lessonView() {
   if (listening) return [listening.element];
@@ -419,7 +485,7 @@ function lessonView() {
         "section",
         {},
         h("h1", {}, "What did this lesson teach you?"),
-        h("p", {}, "Open a lesson, then press the button. You get every concept in full, how the teacher explained it, and then your own way to tell it."),
+        h("p", {}, "Open a lesson, then press the button. You get a short summary, every concept in full, study notes, the transcript, and your own ways to tell it."),
         take,
       ),
     ];
@@ -427,7 +493,8 @@ function lessonView() {
 
   const shownLesson = lesson;
   const { notes } = shownLesson;
-  const save = (changes) => store.saveLesson(Object.assign(shownLesson, changes));
+  const { summary, study } = notes;
+  const save = (changes) => store.saveLesson(Object.assign(shownLesson, changes, { sent: false }));
   const rename = (key) => async (value) => {
     if (value || key === "group") await save({ [key]: value });
     if (key === "course" && value) await store.renameCourse(shownLesson, value);
@@ -461,15 +528,55 @@ function lessonView() {
         ),
       ),
     ),
-    part("The big picture", notes.bigPicture, prose(notes.bigPicture)),
-    part("The concepts", true, ...notes.concepts.map(conceptView)),
-    part("How this person teaches", notes.teacher, prose(notes.teacher)),
-    part("Words", notes.terms.length, h("dl", { dir: "auto" }, notes.terms.map((t) => h("div", {}, h("dt", {}, t.term), h("dd", {}, t.meaning))))),
-    part("Code and formulas", notes.code.length, ...notes.code.map((c) => h("div", { className: "stack" }, h("pre", { tabIndex: 0 }, c.snippet), prose(c.meaning)))),
-    part("Remember", notes.remember.length, h("ul", { dir: "auto" }, notes.remember.map((r) => h("li", {}, r)))),
-    part("Test me", notes.questions.length, ...notes.questions.map((q) => h("details", {}, h("summary", { dir: "auto" }, q.q), prose(q.a)))),
+    shownLesson.until && h("p", { className: "taught" }, `Only part of the video: ${shownLesson.until}. Press “Take notes from this page” on the lesson to continue.`),
+    summary.oneLine
+      ? h(
+          "section",
+          {},
+          h("h2", {}, "Summary"),
+          h("p", { className: "one", dir: "auto" }, summary.oneLine),
+          summary.why && prose(summary.why),
+          h("ol", { dir: "auto" }, summary.points.map((p) => h("li", {}, pair(`${p.point}.`, p.detail)))),
+          summary.example && h("div", { className: "taught" }, h("span", { className: "label" }, "For example"), prose(summary.example)),
+          summary.now.length > 0 && h("div", {}, h("span", { className: "label" }, "Do this now"), points(summary.now)),
+        )
+      : h("p", { className: "taught" }, "These notes are from an older version. Take notes from this page again to get the summary, the study notes and the transcript."),
+    fold(
+      "Full explanation",
+      notes.concepts.length === 1 ? "1 idea" : `${notes.concepts.length} ideas`,
+      part("The big picture", notes.bigPicture, prose(notes.bigPicture)),
+      part("The concepts", true, ...notes.concepts.map(conceptView)),
+      part("How this person teaches", notes.teacher, prose(notes.teacher)),
+      part("Words", notes.terms.length, h("dl", { dir: "auto" }, notes.terms.map((t) => h("div", {}, h("dt", {}, t.term), h("dd", {}, t.meaning))))),
+      part("Code and formulas", notes.code.length, ...notes.code.map((c) => h("div", { className: "stack" }, h("pre", { tabIndex: 0 }, c.snippet), prose(c.meaning)))),
+    ),
+    fold(
+      "Study notes",
+      "and questions",
+      part("Important", study.important.length, points(study.important.map((x) => h("span", {}, pair(x.note, x.why))))),
+      part("Easy to mix up", study.mixUps.length, ...study.mixUps.map((x) => h("div", {}, h("p", { className: "quiet", dir: "auto" }, `People think: ${x.wrong}`), prose(`In fact: ${x.right}`)))),
+      part("Remember", notes.remember.length, points(notes.remember)),
+      part("What the lesson leaves out", study.missing.length, points(study.missing.map((x) => h("span", {}, pair(x.topic, x.why))))),
+      part("Practice", study.practice.length, points(study.practice)),
+      part("Test me", notes.questions.length, ...notes.questions.map((q) => h("details", {}, h("summary", { dir: "auto" }, q.q), prose(q.a)))),
+      part("Could interest other people", study.content.length, points(study.content.map((x) => h("span", {}, pair(x.note, x.use))))),
+    ),
+    fold(
+      "Content ideas",
+      shownLesson.ideas.length ? String(shownLesson.ideas.length) : "",
+      shownLesson.worth && prose(shownLesson.worth),
+      ...shownLesson.ideas.map((i) => ideaView(i, shownLesson)),
+      button("Find more ideas", moreIdeas, "main", { disabled: Boolean(running) }),
+    ),
+    (shownLesson.cues.length > 0 || shownLesson.text) &&
+      fold(
+        "Transcript",
+        "word for word",
+        part("What they say in the video", shownLesson.cues.length, prose(transcriptText(shownLesson.cues))),
+        part("What is written on the page", shownLesson.text, prose(shownLesson.text)),
+      ),
     part(
-      "My notes",
+      "What I think",
       true,
       h("textarea", {
         "aria-label": "My notes",
@@ -479,18 +586,22 @@ function lessonView() {
         oninput: safely((e) => save({ myNotes: e.target.value })),
       }),
     ),
-    part(
-      "My way",
-      true,
-      h("p", {}, "They explained it their way. Find a new, funnier one that sounds like you."),
-      button(shownLesson.ideas.length ? "Find 4 more ideas" : "Find my way to tell it", moreIdeas, "main", { disabled: Boolean(running) }),
-      ...shownLesson.ideas.map((i) => ideaView(i, shownLesson)),
-    ),
     h(
       "div",
       { className: "row" },
+      button("Save in my folder", () => toFolder(true)),
       button("Copy everything", copy(() => lessonMarkdown(shownLesson))),
       button("Download", () => download(`${shownLesson.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80)}.md`, lessonMarkdown(shownLesson), "text/markdown")),
+      shownLesson.heard &&
+        button(
+          "Listen again",
+          safely(async () => {
+            await store.saveHeard(shownLesson.id, { cues: [], complete: false, spoken: "" });
+            await start();
+          }),
+          "plain",
+          { disabled: Boolean(running) },
+        ),
       button("Delete", safely(remove), "plain danger", { disabled: Boolean(running) }),
     ),
   ];
@@ -544,7 +655,7 @@ async function coursesView() {
 async function ideasView() {
   const lessons = (await store.allLessons()).filter((l) => l.ideas.length);
   if (!lessons.length) {
-    return [h("section", {}, h("h1", {}, "No ideas yet"), h("p", {}, "Open a lesson's notes and press “Find my way to tell it”."))];
+    return [h("section", {}, h("h1", {}, "No ideas yet"), h("p", {}, "They come with a lesson's notes, when there is something in it worth posting."))];
   }
   const everything = () => lessons.map((l) => `## ${l.title}\n\n${l.ideas.map(ideaMarkdown).join("\n\n")}`).join("\n\n");
   return [
@@ -559,7 +670,7 @@ async function settingsView() {
   const save = async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target));
-    await store.saveSettings({ ...settings, ...data, key: data.key.trim() });
+    await store.saveSettings({ ...settings, ...data, key: data.key.trim(), groqKey: data.groqKey.trim() });
     say("Saved.");
   };
   const restore = async (e) => {
@@ -576,6 +687,13 @@ async function settingsView() {
         { className: "quiet" },
         "Saved only in this browser. When you press the button, the lesson's text goes to DeepSeek and nowhere else. ",
         h("a", { href: "https://platform.deepseek.com/api_keys", target: "_blank", rel: "noreferrer" }, "Get a key"),
+      ),
+      h("label", {}, "Groq key (optional)", h("input", { name: "groqKey", type: "password", value: settings.groqKey, autocomplete: "off", spellcheck: false })),
+      h(
+        "p",
+        { className: "quiet" },
+        "Lessonbook understands Arabic on your computer. With a Groq key it's faster and makes fewer mistakes, but the sound of those videos is sent to Groq. ",
+        h("a", { href: "https://console.groq.com/keys", target: "_blank", rel: "noreferrer" }, "Get a key"),
       ),
       h("label", {}, "AI model", choose("model", [["deepseek-flash", "Flash: fast and cheap"], ["deepseek-v4-pro", "Pro: costs more"]])),
       h("label", {}, "Write my notes in", choose("lang", [["English", "English"], ["French", "French"], ["Arabic", "Arabic"], ["same", "The lesson's language"]])),
@@ -621,3 +739,4 @@ for (const t of tabs) {
 const tab = await activeTab();
 if (tab?.url?.startsWith("http")) lesson = (await store.getLesson(store.lessonId(tab.url))) ?? null;
 show("lesson");
+toFolder(); // lessons that were finished while the folder program was closed

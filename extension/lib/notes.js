@@ -1,5 +1,6 @@
 import { askJson } from "./ai.js";
-import { ideasMessage, ideasPrompt, overviewPrompt, partMessage, partPrompt } from "./prompts.js";
+import { pageWords } from "./engines.js";
+import { ideasMessage, ideasPrompt, overviewPrompt, partMessage, partPrompt, studyPrompt } from "./prompts.js";
 import { clock, parseClock, splitText, transcriptText } from "./transcript.js";
 
 // What comes back from an AI (or from a backup file) can have any shape, so everything passes through here.
@@ -21,10 +22,24 @@ export const cleanNotes = (n) => ({
   code: shape(n?.code, ["snippet", "meaning"], ["snippet"]),
   remember: list(n?.remember).map(str).filter(Boolean),
   questions: shape(n?.questions, ["q", "a"], ["q", "a"]),
+  summary: {
+    oneLine: str(n?.summary?.oneLine),
+    why: str(n?.summary?.why),
+    points: shape(n?.summary?.points, ["point", "detail"], ["point"]),
+    example: str(n?.summary?.example),
+    now: list(n?.summary?.now).map(str).filter(Boolean),
+  },
+  study: {
+    important: shape(n?.study?.important, ["note", "why"], ["note"]),
+    mixUps: shape(n?.study?.mixUps, ["wrong", "right"], ["wrong", "right"]),
+    missing: shape(n?.study?.missing, ["topic", "why"], ["topic"]),
+    practice: list(n?.study?.practice).map(str).filter(Boolean),
+    content: shape(n?.study?.content, ["note", "use"], ["note"]),
+  },
 });
 
 export const cleanIdeas = (ideas) =>
-  shape(ideas, ["topic", "theirWay", "myWay", "why", "hook", "format", "check"], ["topic", "myWay"]).map((idea, i) => ({
+  shape(ideas, ["topic", "series", "part", "theirWay", "myWay", "why", "hook", "format", "check"], ["topic", "myWay"]).map((idea, i) => ({
     ...idea,
     beats: list(list(ideas).filter((x) => str(x?.topic) && str(x?.myWay))[i].beats).map(str).filter(Boolean),
   }));
@@ -35,6 +50,22 @@ function realTime(time, cues) {
   const times = cues.map((c) => c.t).filter((t) => t !== null);
   if (wanted === null || !times.length || wanted > times.at(-1) + 20) return "";
   return clock(times.reduce((best, t) => (Math.abs(t - wanted) < Math.abs(best - wanted) ? t : best)));
+}
+
+/** The video and the page often teach the same idea. One entry per idea, with what each of them adds. */
+export function mergeConcepts(concepts) {
+  const merged = new Map();
+  for (const c of concepts) {
+    const name = c.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const same = merged.get(name);
+    if (!same) {
+      merged.set(name, { ...c });
+      continue;
+    }
+    for (const key of ["explanation", "why", "taught"]) if (c[key] && !same[key].includes(c[key])) same[key] = [same[key], c[key]].filter(Boolean).join("\n\n");
+    same.time ||= c.time;
+  }
+  return [...merged.values()];
 }
 
 /** Lesson in, notes out: every part gets its own detailed notes, then one last question ties them together. */
@@ -48,7 +79,7 @@ export async function takeNotes({ title, text, cues, heard = false, settings, si
 
   for (const [i, part] of parts.entries()) {
     onStep(parts.length > 1 ? `Understanding the lesson, part ${i + 1} of ${parts.length}` : "Understanding the lesson");
-    const user = partMessage({ title, ...part, index: i + 1, total: parts.length, known: all.concepts.map((c) => c.name), heard });
+    const user = partMessage({ title, ...part, index: i + 1, total: parts.length, known: all.concepts.map((c) => c.name), heard, words: pageWords(title, text) });
     const found = cleanNotes(await ask({ key, model, signal, system: partPrompt(lang), user }));
     all.concepts.push(...found.concepts.map((c) => ({ ...c, time: part.kind === "video" ? realTime(c.time, cues) : "" })));
     all.terms.push(...found.terms.filter((t) => !all.terms.some((x) => x.term.toLowerCase() === t.term.toLowerCase())));
@@ -56,15 +87,20 @@ export async function takeNotes({ title, text, cues, heard = false, settings, si
   }
   if (!all.concepts.length) throw new Error("I couldn't find anything to learn on this page. Is the lesson open?");
 
+  all.concepts = mergeConcepts(all.concepts);
   onStep("Putting it together");
-  const overview = await ask({ key, model, signal, system: overviewPrompt(lang), user: `Lesson: ${title}\n\n<notes>\n${JSON.stringify(all)}\n</notes>` });
-  return cleanNotes({ ...overview, ...all });
+  const user = `Lesson: ${title}\n\n<notes>\n${JSON.stringify(all)}\n</notes>`;
+  const overview = await ask({ key, model, signal, system: overviewPrompt(lang), user });
+  onStep("Writing the short summary");
+  const { summary, study } = await ask({ key, model, signal, system: studyPrompt(lang), user });
+  return cleanNotes({ ...overview, summary, study, ...all });
 }
 
 export async function findIdeas({ lesson, settings, signal, ask = askJson }) {
   const { key, model, lang, voice } = settings;
   const answer = await ask({ key, model, signal, system: ideasPrompt(lang, voice), user: ideasMessage(lesson) });
   const ideas = cleanIdeas(answer.ideas);
-  if (!ideas.length) throw new Error("No ideas came back this time. Try again.");
-  return ideas;
+  const reason = str(answer.reason);
+  if (!ideas.length && !reason) throw new Error("No ideas came back this time. Try again.");
+  return { ideas, worth: reason }; // no ideas at all is a possible answer
 }

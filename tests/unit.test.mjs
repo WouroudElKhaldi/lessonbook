@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { askJson } from "../extension/lib/ai.js";
-import { lessonMarkdown } from "../extension/lib/markdown.js";
-import { cleanIdeas, cleanNotes, takeNotes } from "../extension/lib/notes.js";
+import { groqEngine, pageWords, realSpeech } from "../extension/lib/engines.js";
+import { lessonFiles, lessonMarkdown } from "../extension/lib/markdown.js";
+import { cleanIdeas, cleanNotes, findIdeas, mergeConcepts, takeNotes } from "../extension/lib/notes.js";
 import { courseTree, placeLesson, realName, slugs } from "../extension/lib/place.js";
-import { mergeCues, quietPoint, RATE, Recorder, sentences, videoTime } from "../extension/lib/sound.js";
+import { mergeCues, quietPoint, RATE, Recorder, sentences, unloop, videoTime } from "../extension/lib/sound.js";
 import { clock, isPartial, parseClock, parseTranscript, splitText, transcriptText } from "../extension/lib/transcript.js";
 
 test("course and lesson come from the address", () => {
@@ -93,15 +94,18 @@ test("long lessons go in parts, and invented minutes are fixed or removed", asyn
   const calls = [];
   const ask = async ({ system, user }) => {
     calls.push(user);
+    if (system.includes("mixUps")) return { summary: { oneLine: "Short", points: [{ point: "P", detail: "D" }] }, study: { important: [{ note: "N", why: "W" }, "x"] }, bigPicture: "wrong place" };
     if (system.includes("bigPicture")) return { bigPicture: "All of it", remember: ["r"], concepts: [{ name: "fake", explanation: "no" }] };
     const n = calls.length;
     return { concepts: [{ name: `C${n}`, explanation: "e", time: n === 1 ? "0:07" : "59:00" }], terms: [{ term: "API", meaning: "m" }] };
   };
   const notes = await takeNotes({ title: "T", text: "p".repeat(25_000), cues: [{ t: 5, text: "hi" }, { t: 40, text: "bye" }], settings: {}, ask });
-  assert.equal(calls.length, 4); // video, page in two parts, overview
+  assert.equal(calls.length, 5); // video, page in two parts, overview, summary
   assert.deepEqual(notes.concepts.map((c) => [c.name, c.time]), [["C1", "0:05"], ["C2", ""], ["C3", ""]]);
   assert.equal(notes.terms.length, 1);
   assert.equal(notes.bigPicture, "All of it");
+  assert.equal(notes.summary.oneLine, "Short");
+  assert.deepEqual(notes.study.important, [{ note: "N", why: "W" }]);
 });
 
 test("DeepSeek: tries again after an empty answer, not after a bad key", async () => {
@@ -120,7 +124,7 @@ test("DeepSeek: tries again after an empty answer, not after a bad key", async (
 
 test("the exported file keeps code that contains backticks", () => {
   const notes = cleanNotes({ concepts: [{ name: "Fence", explanation: "e" }], code: [{ snippet: "```js\n1\n```", meaning: "m" }] });
-  const md = lessonMarkdown({ title: "T", url: "https://x.dev", course: "C", group: "G", savedAt: "2026-12-15T00:00:00Z", notes, myNotes: "", ideas: [] });
+  const md = lessonMarkdown({ title: "T", url: "https://x.dev", course: "C", group: "G", savedAt: "2026-12-15T00:00:00Z", notes, myNotes: "", ideas: [], cues: [], text: "", until: "", worth: "" });
   assert.match(md, /C › G · 2026-12-15/);
   assert.ok(md.includes("````\n```js"));
 });
@@ -158,4 +162,74 @@ test("hearing a part again replaces it", () => {
 test("one long block becomes sentences with their own time", () => {
   assert.deepEqual(sentences([{ timestamp: [10, null], text: " One. Two?" }], 20), [{ at: 10, text: "One." }, { at: 15, text: "Two?" }]);
   assert.deepEqual(sentences([{ timestamp: [0, 2], text: " " }], 20), []);
+});
+
+test("invented and endlessly repeated speech is dropped", () => {
+  const segment = (text, more) => ({ start: 1, end: 3, text, no_speech_prob: 0, avg_logprob: -0.2, compression_ratio: 1.5, ...more });
+  const heard = realSpeech([segment("مرحبا."), segment("أنت أنت أنت", { compression_ratio: 9 }), segment("Thanks for watching", { no_speech_prob: 0.9, avg_logprob: -1 })]);
+  assert.deepEqual(heard, [{ at: 1, text: "مرحبا." }]);
+});
+
+test("the page's technical words become a short list", () => {
+  const hint = pageWords("Water Beats Luck", `## 1. Seeds Are Not Magic\n\nPost on LinkedIn about your SaaS and your API. ${"Word ".repeat(300)}`);
+  for (const w of ["Water Beats Luck", "LinkedIn", "SaaS", "API", "Seeds Are Not Magic"]) assert.ok(hint.includes(w), w);
+  assert.ok(hint.length <= 400);
+});
+
+test("Groq: sends a real sound file, waits when asked, explains the limit", async () => {
+  const sound = new Float32Array(RATE).fill(0.1);
+  const limit = (seconds) => new Response("", { status: 429, headers: { "retry-after": String(seconds) } });
+  const ok = new Response(JSON.stringify({ segments: [{ start: 0, end: 1, text: "start up" }] }));
+  const run = (replies, waits = []) => {
+    const sent = [];
+    const fetchImpl = async (_, { body }) => {
+      sent.push(body);
+      return replies.shift();
+    };
+    const engine = groqEngine({ key: "k", language: "ar", hint: "h", wait: async (ms) => waits.push(ms), fetchImpl });
+    return { result: engine.hear(sound), sent, waits };
+  };
+  const first = run([limit(7), ok]);
+  assert.deepEqual(await first.result, [{ at: 0, text: "start up" }]);
+  assert.deepEqual(first.waits, [7000]);
+  const file = new DataView(await first.sent[0].get("file").arrayBuffer());
+  assert.equal(file.byteLength, 44 + RATE * 2);
+  assert.equal(file.getUint32(24, true), RATE);
+  assert.equal(first.sent[0].get("language"), "ar");
+  await assert.rejects(run([limit(600)]).result, /free limit.*10 min/);
+  await assert.rejects(run([new Response("", { status: 401 })]).result, /didn't accept your key/);
+});
+
+test("a stuck model is unstuck, normal repetition stays", () => {
+  assert.equal(unloop("وصلنا مرحلة مرحلة مرحلة عشرات"), "وصلنا مرحلة عشرات");
+  assert.equal(unloop(`so ${"in this place ".repeat(60)}end`), "so in this place end");
+  assert.equal(unloop("very very good, كان عندي كان عندي عقود"), "very very good, كان عندي كان عندي عقود");
+});
+
+test("an idea taught in the video and on the page becomes one entry", () => {
+  const c = (name, explanation, time = "") => ({ name, explanation, why: "w", taught: "t", time });
+  const merged = mergeConcepts([c("Water beats luck", "Water every day.", "7:08"), c("Choose", "x"), c("Water Beats Luck.", "Every pot leaks.")]);
+  assert.deepEqual(merged.map((m) => m.name), ["Water beats luck", "Choose"]);
+  assert.equal(merged[0].explanation, "Water every day.\n\nEvery pot leaks.");
+  assert.equal(merged[0].why, "w");
+  assert.equal(merged[0].time, "7:08");
+});
+
+test("a lesson becomes five files, and says when the video was cut", () => {
+  const notes = cleanNotes({ concepts: [{ name: "Loop", explanation: "e" }], summary: { oneLine: "One", now: ["Open the editor"] }, study: { mixUps: [{ wrong: "a", right: "b" }] } });
+  const files = lessonFiles({ title: "T", url: "u", course: "C", group: "", savedAt: "2026-12-15", notes, myNotes: "mine", ideas: [], heard: true, until: "17:40 of 38:12", worth: "Nothing here.", text: "## Head\n\nwritten", cues: [{ t: 0, text: "مرحبا" }, { t: 30, text: "start up" }] });
+  assert.deepEqual(Object.keys(files), ["1 transcript.md", "2 explanation.md", "3 summary.md", "4 notes.md", "5 content ideas.md"]);
+  assert.ok(Object.values(files).every((f) => f.includes("Only part of the video: 17:40 of 38:12")));
+  assert.match(files["1 transcript.md"], /\[0:00\] مرحبا\n\n\[0:30\] start up/);
+  assert.match(files["1 transcript.md"], /written on the page\n\n### Head\n\nwritten/);
+  assert.match(files["3 summary.md"], /- \[ \] Open the editor/);
+  assert.match(files["4 notes.md"], /mine/);
+  assert.match(files["5 content ideas.md"], /Nothing here/);
+});
+
+test("a lesson with nothing to post is an answer, an empty reply is not", async () => {
+  const lesson = { title: "T", notes: cleanNotes({}), myNotes: "", ideas: [] };
+  const found = (answer) => findIdeas({ lesson, settings: {}, ask: async () => answer });
+  assert.deepEqual(await found({ worth: "none", reason: "Too specific.", ideas: [] }), { ideas: [], worth: "Too specific." });
+  await assert.rejects(found({}), /No ideas came back/);
 });

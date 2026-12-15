@@ -1,6 +1,5 @@
 // The arithmetic of listening, without any browser in it.
 export const RATE = 16_000; // what the speech model expects, in samples per second
-const LONGEST = 25 * RATE; // the model hears at most 30 seconds at once
 
 /**
  * Which second of the video a sample belongs to. `marks` say where the video was at some samples, and how fast it
@@ -30,10 +29,15 @@ export function level(audio) {
 
 /** Collects the sound and gives it back in pieces the model can read. */
 export class Recorder {
+  #longest;
   #pieces = [];
   #length = 0;
   #start = 0; // how many samples were already given back
   #marks = [];
+
+  constructor(seconds = 25) {
+    this.#longest = seconds * RATE;
+  }
 
   mark({ t, speed }) {
     const sample = this.#start + this.#length;
@@ -45,7 +49,7 @@ export class Recorder {
   add(piece) {
     this.#pieces.push(piece);
     this.#length += piece.length;
-    return this.#length >= LONGEST ? this.#take(quietPoint) : null;
+    return this.#length >= this.#longest ? this.#take(quietPoint) : null;
   }
 
   rest() {
@@ -71,12 +75,16 @@ export class Recorder {
   }
 }
 
+/** Whisper sometimes gets stuck: "again again again again" becomes "again". */
+export const unloop = (text) => text.replace(/(?<!\S)((?:\S+\s+){0,5}?\S+)(?:\s+\1){2,}(?!\S)/gu, "$1");
+
 /**
  * The model may return 25 seconds of speech as one block. This gives every sentence its own time, by its place in
  * the block. `chunks` come from Whisper: { timestamp: [start, end], text }, and the last end can be missing.
  */
 export function sentences(chunks, seconds) {
-  return chunks.flatMap(({ timestamp: [start, end], text }) => {
+  return chunks.flatMap(({ timestamp: [start, end], text: raw }) => {
+    const text = unloop(raw);
     const from = start ?? 0;
     const length = Math.max(0, (end ?? seconds) - from);
     let passed = 0;
@@ -88,6 +96,28 @@ export function sentences(chunks, seconds) {
       })
       .filter((s) => s.text);
   });
+}
+
+/** The sound as a .wav file, 16 bits. */
+export function wav(audio) {
+  const view = new DataView(new ArrayBuffer(44 + audio.length * 2));
+  const text = (at, s) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(at + i, s.charCodeAt(i));
+  };
+  text(0, "RIFF");
+  view.setUint32(4, 36 + audio.length * 2, true);
+  text(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // plain samples
+  view.setUint16(22, 1, true); // one channel
+  view.setUint32(24, RATE, true);
+  view.setUint32(28, RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, "data");
+  view.setUint32(40, audio.length * 2, true);
+  for (let i = 0; i < audio.length; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, audio[i])) * 32767, true);
+  return view.buffer;
 }
 
 /** Adds newly heard words. Hearing a part again replaces what was there. */

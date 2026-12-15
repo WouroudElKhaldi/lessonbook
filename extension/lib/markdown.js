@@ -1,4 +1,8 @@
+import { transcriptText } from "./transcript.js";
+
 const section = (title, body) => (body ? `## ${title}\n\n${body}\n` : "");
+const bullets = (list) => list.map((x) => `- ${x}`).join("\n");
+const page = (...parts) => `${parts.filter(Boolean).join("\n").trim()}\n`;
 // a snippet can contain ``` itself, so the fence around it must be longer
 const fence = (code) => {
   const ticks = "`".repeat(Math.max(3, ...[...code.matchAll(/`+/g)].map((m) => m[0].length + 1)));
@@ -8,35 +12,63 @@ const fence = (code) => {
 export const ideaMarkdown = (i) =>
   [
     `### ${i.topic}`,
+    i.series && `**Series:** ${i.series}${i.part && `, part ${i.part}`}`,
+    i.format && `**Format:** ${i.format}`,
     i.hook && `**Hook:** ${i.hook}`,
-    i.theirWay && `**Their way:** ${i.theirWay}`,
+    i.theirWay && `**Their way (don't reuse it):** ${i.theirWay}`,
     `**My way:** ${i.myWay}`,
     i.why && `**Why it matters:** ${i.why}`,
     i.beats.map((b, n) => `${n + 1}. ${b}`).join("\n"),
-    i.format && `**Format:** ${i.format}`,
     i.check && `**Check first:** ${i.check}`,
   ]
     .filter(Boolean)
     .join("\n\n");
 
-export function lessonMarkdown({ title, url, course, group, savedAt, notes, myNotes, ideas }) {
+/** One lesson, five files: what was said, the long explanation, the short one, study notes, and content ideas. */
+export function lessonFiles({ title, url, course, group, savedAt, notes, myNotes, ideas, cues, text, heard, until, worth }) {
+  const top = (name) => `# ${title}: ${name}\n\n${[course, group].filter(Boolean).join(" › ")} · ${savedAt.slice(0, 10)} · ${url}\n${until && `\n> Only part of the video: ${until}.\n`}`;
+  const { summary, study } = notes;
   const concepts = notes.concepts.map((c) =>
     [`### ${c.name}${c.time ? ` (${c.time})` : ""}`, c.explanation, c.why && `**Why it matters:** ${c.why}`, c.taught && `**How they explained it:** ${c.taught}`]
       .filter(Boolean)
       .join("\n\n"),
   );
-  return [
-    `# ${title}\n\n${[course, group].filter(Boolean).join(" › ")} · ${savedAt.slice(0, 10)} · ${url}\n`,
-    section("The big picture", notes.bigPicture),
-    section("The concepts", concepts.join("\n\n")),
-    section("How this person teaches", notes.teacher),
-    section("Words", notes.terms.map((t) => `- **${t.term}:** ${t.meaning}`).join("\n")),
-    section("Code and formulas", notes.code.map((c) => `${fence(c.snippet)}\n\n${c.meaning}`).join("\n\n")),
-    section("Remember", notes.remember.map((r) => `- ${r}`).join("\n")),
-    section("Test me", notes.questions.map((q) => `**${q.q}**\n\n${q.a}`).join("\n\n")),
-    section("My notes", myNotes),
-    section("My way", ideas.map(ideaMarkdown).join("\n\n")),
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const spoken = transcriptText(cues).split("\n").join("\n\n");
+  return {
+    "1 transcript.md": page(
+      top("transcript"),
+      section("What they say in the video", spoken && (heard ? `*Written down by a speech tool, so some words are wrong.*\n\n${spoken}` : spoken)),
+      section("What is written on the page", text.replace(/^## /gm, "### ")),
+    ),
+    "2 explanation.md": page(
+      top("the full explanation"),
+      section("The big picture", notes.bigPicture),
+      section("The concepts", concepts.join("\n\n")),
+      section("How this person teaches", notes.teacher),
+      section("Words", bullets(notes.terms.map((t) => `**${t.term}:** ${t.meaning}`))),
+      section("Code and formulas", notes.code.map((c) => `${fence(c.snippet)}\n\n${c.meaning}`).join("\n\n")),
+    ),
+    "3 summary.md": page(
+      top("summary"),
+      summary.oneLine && `**${summary.oneLine}**\n`,
+      section("Why it matters", summary.why),
+      section("The points", summary.points.map((p, n) => `${n + 1}. **${p.point}.** ${p.detail}`).join("\n")),
+      section("For example", summary.example),
+      section("Do this now", summary.now.map((x) => `- [ ] ${x}`).join("\n")),
+    ),
+    "4 notes.md": page(
+      top("notes"),
+      section("Important", bullets(study.important.map((x) => `**${x.note}** ${x.why}`))),
+      section("Easy to mix up", bullets(study.mixUps.map((x) => `People think: ${x.wrong}\n  In fact: ${x.right}`))),
+      section("Remember", bullets(notes.remember)),
+      section("What the lesson leaves out", bullets(study.missing.map((x) => `**${x.topic}** ${x.why}`))),
+      section("Practice", study.practice.map((x) => `- [ ] ${x}`).join("\n")),
+      section("Test me", notes.questions.map((q) => `**${q.q}**\n\n${q.a}`).join("\n\n")),
+      section("Could interest other people", bullets(study.content.map((x) => `**${x.note}** ${x.use}`))),
+      section("What I wrote", myNotes),
+    ),
+    "5 content ideas.md": page(top("content ideas"), section("Is it worth posting?", worth), section("Ideas", ideas.map(ideaMarkdown).join("\n\n"))),
+  };
 }
+
+export const lessonMarkdown = (lesson) => Object.values(lessonFiles(lesson)).join("\n---\n\n");

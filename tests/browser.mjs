@@ -35,13 +35,29 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.once("listening", r));
 const site = `http://localhost:${server.address().port}/courses/garden-basics/chapters`;
 
+// the small program on the computer that takes finished lessons
+const taken = [];
+const folder = createServer(async (req, res) => {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  taken.push({ origin: req.headers.origin, ...JSON.parse(body) });
+  res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ folder: "Lessons/Test" }));
+});
+await new Promise((ok, no) => folder.once("listening", ok).once("error", () => no(new Error("Port 4949 is busy: close Lesson Flow first."))).listen(4949, "127.0.0.1"));
+
 const asked = [];
 function deepSeek(body) {
   const [system, user] = body.messages.map((m) => m.content);
   asked.push(user);
   if (system.includes("content creator")) {
     const idea = { topic: "Small steps", theirWay: "A runner with too much gear.", myWay: "My gym bag talks to my sofa.", why: "Plans break on bad days.", hook: "My gym bag has seen more of my car than of the gym.", beats: ["The bag waits", "The sofa wins"], format: "reel", check: "" };
-    return { ideas: [idea, { ...idea, topic: "Bad days count" }] };
+    return { worth: "several", reason: "Two ideas stand alone.", ideas: [idea, { ...idea, topic: "Bad days count" }] };
+  }
+  if (system.includes("mixUps")) {
+    return {
+      summary: { oneLine: "Small steps you can repeat beat big plans.", why: "You keep going on bad days.", points: [{ point: "Plan for bad days", detail: "A step that is too easy to skip survives them." }, { point: "Repeat it", detail: "Ten minutes a day is an hour a week." }], example: "One push-up every morning. After a month it's a habit.", now: ["Write down one step that takes 5 minutes."] },
+      study: { important: [{ note: "Size the step for your worst day.", why: "That's the day that breaks plans." }], mixUps: [{ wrong: "Small means slow.", right: "Small means you don't stop." }], missing: [{ topic: "How to grow the step", why: "It doesn't say when to add more." }], practice: ["Cut one of your goals in ten."], content: [{ note: "Everyone has a gym bag story.", use: "Anyone who stopped something." }] },
+    };
   }
   if (system.includes("bigPicture")) {
     return { bigPicture: "Plans fail when they need perfect weeks.\n\nSmall steps survive bad ones.", teacher: "Starts with a story, then asks a question.", remember: ["A step you can do on a bad day is the right size."], questions: [{ q: "Why do big plans fail?", a: "One bad day breaks them." }] };
@@ -102,14 +118,28 @@ try {
   assert.doesNotMatch(asked[1], /No notes yet|Q&A|Expand All|80%/);
   assert.equal(await panel.locator(".concept img").count(), 0, "text from the AI must stay text");
 
+  // everything arrives in the folder, in five files
+  await panel.getByText("Saved in your folder: Lessons/Test").waitFor();
+  assert.match(taken[0].origin, /^chrome-extension:/);
+  assert.equal(taken[0].course, "Garden Basics: Growing Your First Plants");
+  assert.equal(Object.keys(taken[0].files).length, 5);
+  assert.match(taken[0].files["1 transcript.md"], /Imagine a person who buys running shoes[\s\S]*Why big plans fail/);
+  assert.equal(taken[0].until, "");
+  await panel.screenshot({ path: join(shots, "summary.png"), fullPage: true });
+  for (const name of ["Full explanation", "Study notes", "Content ideas"]) await panel.locator(".fold > summary", { hasText: name }).evaluate((el) => el.click());
+
   // the minute moves the real video
   await click("0:14");
   await page.waitForFunction(() => document.querySelector("video").currentTime >= 14);
 
   // own notes, then ideas
   await panel.getByRole("textbox", { name: "My notes" }).fill("This is me and the gym.");
-  await click("Find my way to tell it");
   await panel.getByText("My gym bag talks to my sofa.").first().waitFor();
+  const had = taken.length;
+  await click("Find more ideas");
+  await panel.getByText("Saved in your folder").waitFor();
+  await panel.waitForFunction(() => document.querySelectorAll(".fold ol li").length === 8);
+  assert.match(taken[had].files["4 notes.md"], /This is me and the gym/);
   assert.match(asked.at(-1), /This is me and the gym/);
   await panel.screenshot({ path: join(shots, "lesson.png"), fullPage: true });
   assert.equal(await panel.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -163,7 +193,7 @@ try {
 
   await panel.emulateMedia({ colorScheme: "dark" });
   await click("Ideas");
-  await panel.getByText("Bad days count").waitFor();
+  await panel.getByText("Bad days count").first().waitFor();
   await panel.screenshot({ path: join(shots, "ideas-dark.png") });
   await click("Settings");
   await panel.getByLabel("DeepSeek key").waitFor();
@@ -178,6 +208,7 @@ try {
 } finally {
   await context.close();
   server.close();
+  folder.close();
   rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 process.exit(failed ? 1 : 0);

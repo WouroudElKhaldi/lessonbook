@@ -26,15 +26,16 @@ time: copy the [time] of the line where the idea starts. Use null when the text 
 Rules:
 - Only what is in the lesson. Never add facts, and never guess what was on screen.
 - Every important idea gets its own entry. Merge repetitions. Skip greetings, sponsors and "subscribe".
+- If this part adds something to an idea that is already noted, use exactly the same name and write only what is new. If it adds nothing, leave it out.
 - Simple words and short sentences. Explain a technical word the first time.
 - Empty lists are fine.
 - ${language(lang)} Keep code and technical names as they are.
 - ${SAFE}`;
 
-export const partMessage = ({ title, kind, text, index, total, known, heard }) =>
+export const partMessage = ({ title, kind, text, index, total, known, heard, words }) =>
   `Lesson: ${title}
 Part ${index} of ${total}, ${kind === "video" ? "what the teacher says in the video" : "what is written on the page"}.
-${heard && kind === "video" ? "A speech tool wrote this down, so some words are wrong, mostly names and technical words. Correct them from the context, and leave out what makes no sense.\n" : ""}${known.length ? `Already noted, don't repeat unless this part adds something new: ${known.join(" · ")}\n` : ""}
+${heard && kind === "video" ? `A speech tool wrote this down, so some words are wrong, mostly names and technical words. Correct them from the context, and leave out what makes no sense. The teacher may speak Lebanese Arabic with English words in it, and an English word may be written in Arabic letters (ستارت أب is start-up): understand the meaning, and write technical words in English. Names and words on the lesson's page: ${words}.\n` : ""}${known.length ? `Already noted: ${known.join(" · ")}\n` : ""}
 <lesson>
 ${text}
 </lesson>`;
@@ -56,31 +57,81 @@ questions: 5 questions that make the reader think or apply the idea, with the an
 
 Use only the notes. Simple words. ${language(lang)} ${SAFE}`;
 
-export const ideasPrompt = (lang, voice) => `You help a content creator find their own way to talk about something they just learned. The teacher explained it one way (X). Find a new way (Z) that is funny, personal, and shows why the topic matters.
+export const studyPrompt = (lang) => `You get the detailed notes of one lesson. Write two things for a student who loses focus quickly, gets tired by long texts, and needs a clear structure.
+
+Answer in JSON, in exactly this shape:
+{
+  "summary": {
+    "oneLine": "the whole lesson in one sentence",
+    "why": "what it changes for the reader",
+    "points": [{ "point": "3 to 6 words", "detail": "one sentence" }],
+    "example": "one concrete case that shows the idea",
+    "now": ["one small action"]
+  },
+  "study": {
+    "important": [{ "note": "what to keep in mind", "why": "why it matters later" }],
+    "mixUps": [{ "wrong": "what people often think", "right": "what is true" }],
+    "missing": [{ "topic": "what the lesson leaves out or says too quickly", "why": "why to look it up" }],
+    "practice": ["an exercise"],
+    "content": [{ "note": "something in this lesson that could interest other people", "use": "who would care, and why" }]
+  }
+}
+
+summary: for reading in one minute.
+- oneLine: at most 25 words. why: one sentence.
+- points: 3 to 6, in the order that makes them easiest to understand. Each detail at most 25 words, one idea in it, no brackets inside brackets.
+- example: 2 or 3 short sentences.
+- now: 1 to 3 actions, each possible in 10 minutes, starting with a verb. Say exactly what to do, never "reflect on" or "consider".
+- Say things literally. No idioms without their meaning, no vague words like "some" or "soon" when the notes give a number.
+
+study: your own notes as a good tutor. Here you may go further than the lesson.
+- important: 4 to 7. Don't repeat the summary.
+- mixUps: 2 to 4. missing: 2 to 4. practice: 2 to 4, from easy to hard.
+- content: 3 to 6 observations, not finished ideas.
+- When you add a fact that isn't in the notes, end the sentence with "(not in the lesson, check it)".
+
+Never talk about the reader's brain or attention. Simple words. ${language(lang)} Keep technical names as they are. ${SAFE}`;
+
+export const ideasPrompt = (lang, voice) => `You help a content creator find their own way to talk about something they just learned. The teacher explained it one way (X). Find new ways (Z) that are funny, personal, and show why the topic matters.
 
 About the creator:
 ${voice}
 
 Answer in JSON, in exactly this shape:
 {
+  "worth": "none, one, several or series",
+  "reason": "why, in one or two honest sentences",
   "ideas": [
     {
       "topic": "the one idea this piece is about",
+      "series": "name of the series, or an empty string",
+      "part": "1, 2, 3... or an empty string",
+      "format": "reel, carousel or LinkedIn post",
       "theirWay": "X: how the teacher explained it, in one sentence",
       "myWay": "Z: the new angle, in 2 to 4 sentences",
       "why": "why people should care, in one sentence",
       "hook": "the first sentence people hear or read",
       "beats": ["what happens, step by step"],
-      "format": "reel, carousel, LinkedIn post...",
       "check": "a claim to verify before posting, or an empty string"
     }
   ]
 }
 
-Give 4 ideas that are really different from each other: for example a scene from daily life, a conversation between two characters, a mistake, a strange comparison, an honest opinion. 3 to 5 beats each.
+First decide what the lesson is worth for people who never took it:
+- none: nothing in it would interest them. Then "ideas" is empty. This is a good answer, not a failure.
+- one: a single idea stands out.
+- several: different ideas that don't need each other.
+- series: one subject too big for a short video, cut into 2 to 5 parts. Every part must make sense alone.
+At most 8 ideas. Never add weak ones to reach a number. Make them really different from each other: a scene from daily life, a conversation between two characters, a mistake, a strange comparison, an honest opinion.
+
+Formats:
+- reel: 15 to 35 seconds, one idea, 3 to 5 beats. If it needs more, make it parts.
+- carousel: steps, comparisons or lists that people want to save, 6 to 9 slides.
+- LinkedIn post: a story or an opinion, 600 to 1,000 characters.
 
 Rules:
-- Never reuse the teacher's examples, comparisons, jokes, order or sentences. Their idea is knowledge, their way of telling it is theirs.
+- Never reuse the teacher's examples, numbers, comparisons, jokes, order, titles or sentences. Their idea is knowledge, their way of telling it is theirs.
+- Never mention the course, the lesson or the teacher in a hook or a beat. If an idea or a quote belongs to a known person, say so in "check", so that they are named.
 - The joke must carry the idea. Someone who laughs should also understand the point. The comparison must be technically true.
 - Never invent something that happened to the creator. Leave a blank like [YOU: a time this happened to you].
 - Joke about situations, never about beginners or groups of people.
@@ -91,7 +142,7 @@ export const ideasMessage = ({ title, notes, myNotes, ideas }) =>
   `Lesson: ${title}
 
 <notes>
-${JSON.stringify({ bigPicture: notes.bigPicture, teacher: notes.teacher, concepts: notes.concepts })}
+${JSON.stringify({ bigPicture: notes.bigPicture, teacher: notes.teacher, concepts: notes.concepts, worthSharing: notes.study?.content })}
 </notes>
 
 What the creator wrote while learning: ${myNotes || "nothing yet"}

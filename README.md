@@ -3,10 +3,12 @@
 A Chrome extension that turns the lesson you're watching into notes you can really use later, then helps you explain it **your** way.
 
 ## What you get from one lesson
-- **Every concept in full:** what it is, how it works, an example, and why it matters. Not a five-line summary.
+- **A summary you read in one minute:** one sentence, a few short points, an example, and one thing to do now. It's made for people who lose focus in long texts.
+- **Every concept in full:** what it is, how it works, an example, and why it matters.
 - **How they explained it:** the example, the comparison or the story the teacher used, next to each concept, with the minute in the video. Click the minute to go there.
-- **Words, code, things to remember, and questions** to test yourself.
-- **My way:** new angles to talk about the same idea in your own voice. Each one shows their way next to yours. It's told never to reuse the teacher's examples, and never to invent a story about you: it leaves a `[YOU: ...]` blank.
+- **Study notes:** what to keep in mind, what people mix up, what the lesson leaves out, exercises and questions.
+- **The transcript:** what they say in the video, and what is written on the page.
+- **Content ideas:** first an honest answer to "is it worth posting?", then new angles in your own voice: one piece, several, or a series of short parts. Each one shows their way next to yours. It's told never to reuse the teacher's examples, and never to invent a story about you: it leaves a `[YOU: ...]` blank.
 
 Everything is sorted by **course › group › lesson**, in the platform's own order. The course and lesson come from the address, the group comes from the lesson menu on the page. You can rename all three.
 
@@ -35,17 +37,21 @@ Open a lesson, click the Lessonbook icon, then **Take notes from this page**.
 It can't see what's drawn on the screen.
 
 ### Listening
-- Speech becomes text **on your computer**, with Whisper. The sound isn't sent anywhere. The first time, it downloads a speech model of about 80 MB.
+- Speech becomes text **on your computer**, with Whisper, and the sound isn't sent anywhere. The first time, it downloads a speech model: about 80 MB for English, 570 MB for other languages.
+- **Arabic mixed with English** works: choose "Arabic + English". It needs a graphics chip that supports WebGPU (most laptops from the last few years). The notes come out in the language you choose in Settings.
+- If you add a [Groq](https://console.groq.com) key, videos that aren't in English go to Groq instead: faster and more accurate, but the sound leaves your computer.
 - Play at x1, x1.5 or x2, skip or pause: the minutes in your notes stay right.
 - Turn off "Let me hear it too" and it listens in silence while you do something else. Keep the panel and the lesson's tab open.
 - What it hears is saved as it goes. Close the panel halfway, and you can continue from there.
+- If it has to stop early, it tells you where and why, and offers to continue. It never writes half a lesson in silence.
 
 ## Your data
 - Notes stay in your browser. There is no account, no server and no tracking.
-- The lesson's text goes to DeepSeek only when you press a button.
+- The lesson's text goes to DeepSeek only when you press a button. Sound goes to Groq only if you add its key.
 - Lessonbook can read a page only after you click its icon there.
 - Your key is kept in the browser's extension storage, without extra encryption. It's never in a backup file.
 - Removing the extension deletes your notes: use **Settings → Save a backup**.
+- Finished lessons can also go to a program of your own. Lessonbook offers each one to `http://127.0.0.1:4949/lesson` (your own computer), as JSON with five Markdown files. If nothing answers, the lesson waits. See `lib/folder.js`.
 
 Keep the notes for yourself: lessons belong to the people who made them.
 
@@ -55,8 +61,9 @@ Keep the notes for yourself: lessons belong to the people who made them.
 | `lib/read-page.js` | Runs inside the lesson: finds the text, the captions and the place in the menu |
 | `lib/place.js` | Course, group and lesson from the address and the page |
 | `lib/transcript.js` | Reads every kind of transcript, and splits long ones |
-| `lib/listen.js`, `lib/sound.js`, `lib/listen-worker.js` | Follows the video, cuts the sound in quiet moments, turns it into text |
+| `lib/listen.js`, `lib/sound.js`, `lib/engines.js`, `lib/listen-worker.js` | Follows the video, cuts the sound in quiet moments, turns it into text |
 | `lib/notes.js`, `lib/prompts.js` | Detailed notes part by part, then one last question to tie them together |
+| `lib/markdown.js`, `lib/folder.js` | The five files of a lesson, and sending them to your own program |
 | `lib/store.js` | Saving, backup and restore |
 
 Two details I like:

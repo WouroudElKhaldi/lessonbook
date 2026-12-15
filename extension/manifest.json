@@ -12,6 +12,6 @@
   "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
   "cross_origin_embedder_policy": { "value": "require-corp" },
   "cross_origin_opener_policy": { "value": "same-origin" },
-  "host_permissions": ["https://api.deepseek.com/*"],
+  "host_permissions": ["https://api.deepseek.com/*", "https://api.groq.com/*", "http://127.0.0.1:4949/*"],
   "optional_host_permissions": ["https://*/*"]
 }

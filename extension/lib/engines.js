@@ -1,0 +1,88 @@
+// Two ways to turn speech into text. Both have `ready()`, `hear(audio)` and `stop()`, and `longest` in seconds.
+import { sentences, wav } from "./sound.js";
+
+/** Whisper inside the browser: private and free. */
+export function localEngine({ language, onLoading }) {
+  const worker = new Worker(new URL("./listen-worker.js", import.meta.url), { type: "module" });
+  const jobs = new Map();
+  let next = 0;
+  const failAll = (message) => {
+    for (const job of jobs.values()) job.reject(new Error(message));
+    jobs.clear();
+  };
+  worker.onmessage = ({ data }) => {
+    if (data.type === "loading") return onLoading(data);
+    if (data.type === "failed") return failAll(`The speech tool stopped: ${data.message}`);
+    jobs.get(data.id)?.resolve(data.segments);
+    jobs.delete(data.id);
+  };
+  worker.onerror = (e) => failAll(`The speech tool couldn't start. Is extension/vendor there? (npm run vendor) ${e.message || ""}`);
+  const send = (audio) =>
+    new Promise((resolve, reject) => {
+      const id = next++;
+      jobs.set(id, { resolve, reject });
+      worker.postMessage({ id, audio, language }, audio ? [audio.buffer] : []);
+    });
+  return { longest: 25, ready: () => send(null), hear: send, stop: () => worker.terminate() };
+}
+
+const GROQ = "https://api.groq.com/openai/v1/audio/transcriptions";
+
+/** The full-size Whisper on Groq's computers: faster, and better with mixed languages. The sound is sent to Groq. */
+export function groqEngine({ key, language, hint, fetchImpl = (...args) => fetch(...args), wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  const stopped = new AbortController();
+  let queue = Promise.resolve(); // one at a time: the free plan counts requests per minute
+
+  async function request(audio, lastTry = false) {
+    const body = new FormData();
+    body.append("file", new Blob([wav(audio)], { type: "audio/wav" }), "lesson.wav");
+    for (const [k, v] of Object.entries({ model: "whisper-large-v3", language, prompt: hint, response_format: "verbose_json", temperature: "0" })) body.append(k, v);
+    let res;
+    try {
+      res = await fetchImpl(GROQ, { method: "POST", headers: { Authorization: `Bearer ${key}` }, body, signal: AbortSignal.any([stopped.signal, AbortSignal.timeout(120_000)]) });
+    } catch (e) {
+      stopped.signal.throwIfAborted();
+      if (lastTry) throw new Error("I can't reach Groq. What I heard is saved: check your internet, then continue.", { cause: e });
+      await wait(3000);
+      return request(audio, true);
+    }
+    if (res.ok) return realSpeech((await res.json()).segments);
+    if (res.status === 401) throw new Error("Groq didn't accept your key. Check it in Settings.");
+    const pause = Number(res.headers.get("retry-after")) || 5;
+    if (!lastTry && (res.status >= 500 || (res.status === 429 && pause <= 65))) {
+      await wait(pause * 1000);
+      return request(audio, true);
+    }
+    if (res.status === 429) throw new Error(`You reached Groq's free limit. What I heard is saved: continue in about ${Math.ceil(pause / 60)} min.`);
+    throw new Error(`Groq answered with error ${res.status}. What I heard is saved, try again later.`);
+  }
+
+  return {
+    longest: 90,
+    ready: async () => {},
+    hear: (audio) => {
+      const result = queue.then(() => request(audio));
+      queue = result.catch(() => {});
+      return result;
+    },
+    stop: () => stopped.abort(),
+  };
+}
+
+/** Whisper invents words in silence, and sometimes repeats itself without end. Its own numbers give it away. */
+export function realSpeech(segments = []) {
+  const good = segments.filter((s) => !(s.no_speech_prob > 0.6 && s.avg_logprob < -0.7) && !(s.compression_ratio > 2.4));
+  return sentences(good.map((s) => ({ timestamp: [s.start, s.end], text: s.text ?? "" })), 0);
+}
+
+/** The names and technical words of the lesson's page, so they are spelled right. */
+export function pageWords(title, text) {
+  const headings = [...text.matchAll(/^## (.+)$/gm)].map((m) => m[1].replace(/^\d+[.)]\s*/, ""));
+  const special = text.match(/\b(?:[A-Z]{2,}\w*|[A-Z][a-z]+[A-Z]\w*)\b/g) ?? []; // API, SaaS, LinkedIn, JavaScript
+  let words = "";
+  for (const w of new Set([title, ...special, ...headings])) if (w && words.length + w.length < 350) words += `${words && ", "}${w}`;
+  return words;
+}
+
+/** Groq's model continues in the style of its hint: Lebanese, with English words written in English. */
+export const arabicHint = (words) => `شرح باللهجة اللبنانية مع كلمات تقنية بالإنجليزي: ${words}.`;
