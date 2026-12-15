@@ -1,0 +1,17 @@
+{
+  "name": "lessonbook",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chrome extension: turns a lesson into real notes, sorted by course, and helps you retell it your way.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/unit.test.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "lint": "biome lint --error-on-warnings extension tests/unit.test.mjs tests/browser.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.15",
+    "playwright-core": "^1.65.2"
+  }
+}

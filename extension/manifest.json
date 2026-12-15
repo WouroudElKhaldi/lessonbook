@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Lessonbook",
+  "version": "0.1.0",
+  "description": "Turns the lesson you're on into real notes: the concepts, how the teacher explained them, and new ways to tell them yourself.",
+  "minimum_chrome_version": "123",
+  "action": { "default_title": "Open Lessonbook" },
+  "background": { "service_worker": "background.js" },
+  "side_panel": { "default_path": "panel.html" },
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "permissions": ["activeTab", "scripting", "sidePanel", "storage", "unlimitedStorage"],
+  "host_permissions": ["https://api.deepseek.com/*"],
+  "optional_host_permissions": ["https://*/*"]
+}

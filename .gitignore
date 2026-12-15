@@ -1,0 +1,5 @@
+node_modules
+tests/output
+# your own voice, only on your computer
+extension/my-voice.txt
+.env
