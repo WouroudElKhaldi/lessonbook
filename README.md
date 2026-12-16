@@ -53,6 +53,7 @@ It can't see what's drawn on the screen.
 - Lessonbook can read a page only after you click its icon there.
 - Your key is kept in the browser's extension storage, without extra encryption. It's never in a backup file.
 - **Settings → Delete all lessons** empties it. Your keys and programs stay.
+- You can move or rename the folder: the `key` in the manifest keeps the extension the same for Chrome, with its notes.
 - Removing the extension deletes your notes: use **Settings → Save a backup**.
 - Finished lessons can also go to a program of your own. Lessonbook offers each one to `http://127.0.0.1:4949/lesson` (your own computer), as JSON with five Markdown files. If nothing answers, the lesson waits. See `lib/folder.js`.
 
