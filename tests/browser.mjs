@@ -372,6 +372,7 @@ try {
 } catch (e) {
   failed = true;
   console.error(e);
+  if (process.env.GITHUB_ACTIONS) console.log(`::error::${String(e.stack).replaceAll("%", "%25").replaceAll("\n", "%0A")}`); // readable without opening the logs
   for (const p of context.pages()) if (p.url().startsWith("chrome-extension")) console.error("Panel said:", await p.locator("body").innerText().catch(() => ""));
 } finally {
   await context.close();
