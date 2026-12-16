@@ -1,11 +1,9 @@
-import { arabicHint, groqEngine, localEngine, pageWords } from "./lib/engines.js";
+import { call } from "./lib/background-call.js";
+import { usesGroq } from "./lib/engines.js";
 import { sendLessons } from "./lib/folder.js";
-import { listen } from "./lib/listen.js";
 import { ideaMarkdown, lessonMarkdown } from "./lib/markdown.js";
-import { findIdeas, takeNotes } from "./lib/notes.js";
 import { courseTree, placeLesson } from "./lib/place.js";
 import { readFrame, seekVideo } from "./lib/read-page.js";
-import { mergeCues } from "./lib/sound.js";
 import * as store from "./lib/store.js";
 import { clock, isPartial, parseClock, parseTranscript, transcriptText } from "./lib/transcript.js";
 
@@ -13,9 +11,10 @@ const view = document.querySelector("#view");
 const status = document.querySelector("#status");
 let lesson = null; // the lesson on screen
 let waiting = null; // a page that was read, but needs an answer before its notes are made
-let running = null; // AbortController while the AI works, or while Lessonbook listens
+let job = null; // what the hidden page is doing now, if anything (worker.js)
 let programs = []; // what you are following, read again every time a screen is drawn
 let listening = null; // the listening screen, while a video is being heard
+let reading = false; // you opened another lesson while it works
 
 // ---------- small helpers ----------
 
@@ -134,13 +133,6 @@ const proceed = safely(async (page) => {
   await show("lesson");
 });
 
-/** How far we got in the video, when it isn't all of it: "17:40 of 38:12". */
-function reachedOnly({ cues, duration, heard, complete }) {
-  const last = cues.findLast((c) => c.t !== null);
-  const cut = heard ? !complete : isPartial(cues, duration);
-  return cut && last ? `${clock(last.t)}${duration ? ` of ${clock(duration)}` : ""}` : "";
-}
-
 /** Gives the finished lessons to the folder on this computer. Silent when no program is there to take them. */
 const toFolder = safely(async (asked = false) => {
   const folder = await sendLessons();
@@ -148,124 +140,70 @@ const toFolder = safely(async (asked = false) => {
   else if (asked) say(folder === null ? "Nothing on this computer is taking lessons right now. Start Lesson Flow, then try again. Or use Download." : "Your folder already has the newest version.", folder === null ? "bad" : "");
 });
 
-const write = safely(async (page) => {
-  if (!page.cues.length && page.text.length < 200) throw new Error("There's almost no text on this page, and no captions. Open a lesson, or paste its transcript.");
-  waiting = null;
-  running = new AbortController();
-  await show("lesson");
-  try {
-    const place = placeLesson(page);
-    const settings = await store.getSettings();
-    const program = settings.programs.find((p) => p.id === page.program);
-    const id = store.lessonId(page.url);
-    const before = await store.getLesson(id);
-    let ideas = null;
-    const notes = await takeNotes({
-      ...page,
-      program,
-      title: place.title,
-      settings,
-      signal: running.signal,
-      onStep: (step) => say(`${step}. Keep this panel open.`, "busy"),
-      onConcepts: (concepts) => {
-        const soFar = { title: place.title, notes: { concepts }, myNotes: before?.myNotes ?? "", ideas: before?.ideas ?? [] };
-        if (program?.content) ideas = findIdeas({ lesson: soFar, program, settings, signal: running.signal }).catch((problem) => ({ problem }));
-      },
-    });
-    const sameCourse = (await store.allLessons()).find((l) => place.courseId && l.courseId === place.courseId);
-    lesson = {
-      ...place,
-      id,
-      url: page.url,
-      title: before?.title || place.title,
-      program: page.program ?? "",
-      course: before?.course || sameCourse?.course || place.course,
-      group: before?.group || place.group,
-      savedAt: new Date().toISOString(),
-      from: [page.cues.length && "the video's words", page.text && "the page's text"].filter(Boolean).join(" and "),
-      notes,
-      heard: Boolean(page.heard),
-      until: reachedOnly(page),
-      cues: page.cues,
-      text: page.text,
-      myNotes: before?.myNotes ?? "", // taking notes again never erases what you wrote
-      ideas: before?.ideas ?? [],
-      worth: before?.worth ?? "",
-      sent: false,
-    };
-    await store.saveLesson(lesson);
-    await refresh();
-    if (ideas) say("The notes are ready. Looking for content ideas, keep this panel open.", "busy");
-    const { ideas: fresh, worth, problem } = (await ideas) ?? {};
-    if (fresh) await store.saveLesson(Object.assign(lesson, { ideas: [...fresh, ...lesson.ideas], worth }));
-    say("");
-    await toFolder(); // the rest is worth keeping, even without ideas
-    if (problem) throw problem;
-  } finally {
-    running = null;
-    await refresh();
-  }
-});
+// ---------- the work, done by the hidden page ----------
 
-/** Listens to the video in its tab, then writes the notes. */
-const hearVideo = safely(async (page, options) => {
-  const id = store.lessonId(page.url);
-  const settings = { ...(await store.getSettings()), ...options };
-  await store.saveSettings(settings);
-  const online = usesGroq(options.spoken, settings);
-  const before = await store.getHeard(id);
-  let cues = before.spoken === options.spoken ? before.cues : []; // words heard in the wrong language are no use
+const tell = (what, value) => chrome.runtime.sendMessage({ to: "worker", do: what, value });
+const stop = () => tell("stop");
+
+/** Hands a job to the hidden page. From here on, this panel may be closed. */
+async function work(task, state) {
   waiting = null;
-  running = new AbortController();
-  listening = listeningView(options);
-  await show("lesson");
-  say("");
-  let saving = Promise.resolve();
-  const keep = (complete) => {
-    const heard = { cues, complete, spoken: options.spoken };
-    saving = saving.then(() => store.saveHeard(id, heard));
-    return saving;
-  };
-  let result;
-  const awake = await navigator.wakeLock?.request("screen").catch(() => null); // a sleeping laptop hears nothing
+  reading = false;
+  follow({ kind: task.kind, step: "writing", words: "", note: "", options: task.options, ...state });
   try {
-    result = await listen({
-      tabId: page.tabId,
-      frameId: page.videoFrame,
-      from: cues.at(-1)?.t ?? 0,
-      speed: Number(options.speed),
-      engine: online
-        ? groqEngine({ key: settings.groqKey, language: options.spoken, hint: options.spoken === "ar" ? arabicHint(pageWords(placeLesson(page).title, page.text)) : "" })
-        : localEngine({ language: options.spoken, onLoading: (p) => listening?.update({ ...p, step: "loading" }) }),
-      audible: options.audible,
-      signal: running.signal,
-      sameLesson: async () => {
-        const url = (await inject(page.tabId, () => location.href).catch(() => [])).find((f) => f.frameId === 0)?.result;
-        return Boolean(url) && store.lessonId(url) === id;
-      },
-      onCues: (fresh) => {
-        cues = mergeCues(cues, fresh);
-        listening?.heard(cues);
-        keep(false).catch(console.error);
-      },
-      onState: (state) => listening?.update(state),
-    });
-    await keep(result.complete);
-  } finally {
-    awake?.release();
-    running = null;
+    await call("start", task);
+  } catch (e) {
+    job = null;
     listening = null;
     await show("lesson");
+    throw e;
   }
-  if (!cues.length) throw new Error("I didn't hear anyone speak. Check that the video has sound, then try again.");
-  const { complete, why } = result;
-  if (!complete && why !== "you") {
-    waiting = { page, why: "captions", heard: { cues, complete, spoken: options.spoken }, settings };
-    await show("lesson");
-    const reason = why === "sound" ? "Chrome stopped giving me the sound" : "the lesson's page was closed or changed";
-    return say(`I only reached ${clock(result.t)}${result.duration ? ` of ${clock(result.duration)}` : ""}, because ${reason}. What I heard is saved. Open the lesson, click the Lessonbook icon, and continue.`, "bad");
+}
+const write = safely((page) => work({ kind: "write", page }, { note: "Understanding the lesson" }));
+const hearVideo = safely(async (page, options) => {
+  await store.saveSettings({ ...(await store.getSettings()), ...options });
+  await work({ kind: "hear", page, options }, { step: "loading" });
+});
+
+/** Shows what the hidden page says it's doing. */
+function follow(state) {
+  const screen = (s) => s && (s.step === "writing" ? "writing" : "listening");
+  const changed = screen(job) !== screen(state);
+  job = state;
+  if (state.step === "writing") {
+    listening = null;
+    if (state.note) say(`${state.note}. You can close this panel.`, "busy");
+  } else {
+    listening ??= listeningView(state.options);
+    listening.update(state);
+    if (changed) say("");
   }
-  await write({ ...page, cues, heard: true, complete });
+  if (changed) refresh();
+}
+
+/** A lesson was saved by the hidden page: show the new version. */
+async function adopt(id) {
+  const saved = await store.getLesson(id);
+  if (!saved) return;
+  if (lesson?.id === id) Object.assign(lesson, saved);
+  else if (!reading) lesson = saved;
+  await refresh();
+}
+
+async function finished() {
+  job = null;
+  listening = null;
+  const outcome = await store.takeOutcome();
+  await call("badge", "");
+  await refresh();
+  if (outcome) say(outcome.text, outcome.bad ? "bad" : "");
+}
+
+chrome.runtime.onMessage.addListener((message) => {
+  if (message.to !== "panel") return;
+  if (message.state) follow(message.state);
+  if (message.saved) safely(adopt)(message.saved);
+  if (message.outcome) safely(finished)();
 });
 
 const jump = (time) =>
@@ -292,8 +230,6 @@ const jump = (time) =>
 const SPEEDS = [["1", "x1"], ["1.5", "x1.5"], ["2", "x2"]];
 const LANGUAGES = [["ar", "Arabic + English"], ["en", "English"], ["fr", "French"]];
 const picker = (options, value, props = {}) => h("select", props, options.map(([v, text]) => h("option", { value: v, selected: v === String(value) }, text)));
-/** English is easy enough for any computer. For the rest, Groq is better, if you chose to add a key. */
-const usesGroq = (spoken, settings) => spoken !== "en" && Boolean(settings.groqKey);
 const minutes = (seconds) => `${Math.max(1, Math.round(seconds / 60))} min`;
 
 function listenForm(page, heard, settings) {
@@ -332,10 +268,9 @@ function listeningView(options) {
   const bar = h("progress", { max: 1, value: 0, "aria-label": "Progress" });
   const line = h("p", { className: "quiet" });
   const words = h("p", { className: "prose taught", dir: "auto", hidden: true });
-  let controls = null;
-  const speed = picker(SPEEDS, options.speed, { onchange: () => controls?.setSpeed(Number(speed.value)) });
-  const audible = h("input", { type: "checkbox", checked: options.audible, onchange: () => controls?.hear(audible.checked) });
-  const done = button("Stop here and write my notes", () => controls?.finish(), "main", { disabled: true });
+  const speed = picker(SPEEDS, options.speed, { onchange: () => tell("speed", speed.value) });
+  const audible = h("input", { type: "checkbox", checked: options.audible, onchange: () => tell("audible", audible.checked) });
+  const done = button("Stop here and write my notes", () => tell("finish"), "main", { disabled: true });
   const settings = h("div", { className: "stack", hidden: true }, h("label", {}, "Video speed", speed), h("label", { className: "check" }, audible, "Let me hear it too"));
   const element = h(
     "section",
@@ -345,22 +280,20 @@ function listeningView(options) {
     line,
     words,
     settings,
-    h("div", { className: "row" }, done, button("Cancel", () => running?.abort())),
-    h("p", { className: "quiet" }, "Keep this panel and the lesson's tab open. You can use other tabs. What I hear is saved as we go."),
+    h("div", { className: "row" }, done, button("Cancel", stop)),
+    h("p", { className: "quiet" }, "You can close this panel and use other tabs. Only the lesson's tab must stay open, because the video plays there. What I hear is saved as we go."),
   );
   return {
     element,
-    heard: (cues) => {
-      words.hidden = false;
-      words.textContent = cues.slice(-2).map((c) => c.text).join(" ");
-      done.disabled = false;
-    },
     update: (s) => {
+      words.hidden = !s.words;
+      words.textContent = s.words;
+      done.disabled = !s.words;
       if (s.step === "loading") {
+        if (!s.total) return;
         bar.value = s.loaded / s.total;
         line.textContent = `${Math.round(s.loaded / 1e6)} of ${Math.round(s.total / 1e6)} MB. Only the first time.`;
       } else if (s.step === "listening") {
-        controls = s;
         settings.hidden = false;
         title.textContent = s.paused ? "Press play on the video" : "Listening";
         bar.value = s.duration ? s.t / s.duration : 0;
@@ -505,26 +438,7 @@ function ideaView(idea, owner) {
   );
 }
 
-async function addIdeas(target, signal) {
-  const settings = await store.getSettings();
-  const { ideas, worth } = await findIdeas({ lesson: target, program: settings.programs.find((p) => p.id === target.program), settings, signal });
-  await store.saveLesson(Object.assign(target, { ideas: [...ideas, ...target.ideas], worth, sent: false }));
-}
-
-const moreIdeas = safely(async () => {
-  const target = lesson;
-  running = new AbortController();
-  await show("lesson");
-  say("Looking for your own way to tell it. Keep this panel open.", "busy");
-  try {
-    await addIdeas(target, running.signal);
-    say("");
-    await toFolder();
-  } finally {
-    running = null;
-    await refresh();
-  }
-});
+const moreIdeas = safely((l) => work({ kind: "ideas", id: l.id }, { note: "Looking for your own way to tell it" }));
 
 const field = (label, value, save) => h("label", {}, label, h("input", { value, dir: "auto", onchange: safely((e) => save(e.target.value.trim())) }));
 const part = (title, show, ...content) => show && h("section", {}, h("h2", {}, title), ...content);
@@ -542,9 +456,13 @@ const fold = (title, hint, ...content) =>
   );
 
 function lessonView() {
-  if (listening) return [listening.element];
+  if (listening && !reading) return [listening.element];
   if (waiting) return [waiting.why === "program" ? programQuestion(waiting) : questionView(waiting)];
-  const take = running ? button("Stop", () => running?.abort()) : button("Take notes from this page", start, "main");
+  const back = () => {
+    reading = false;
+    show("lesson");
+  };
+  const take = listening ? button("Back to listening", back, "main") : job ? button("Stop", stop) : button("Take notes from this page", start, "main");
   if (!lesson) {
     return [
       h(
@@ -633,7 +551,7 @@ function lessonView() {
       shownLesson.ideas.length ? String(shownLesson.ideas.length) : "",
       shownLesson.worth && prose(shownLesson.worth),
       ...shownLesson.ideas.map((i) => ideaView(i, shownLesson)),
-      button("Find more ideas", moreIdeas, "main", { disabled: Boolean(running) }),
+      button("Find more ideas", () => moreIdeas(shownLesson), "main", { disabled: Boolean(job) }),
     ),
     (shownLesson.cues.length > 0 || shownLesson.text) &&
       fold(
@@ -667,9 +585,9 @@ function lessonView() {
             await start();
           }),
           "plain",
-          { disabled: Boolean(running) },
+          { disabled: Boolean(job) },
         ),
-      button("Delete", safely(remove), "plain danger", { disabled: Boolean(running) }),
+      button("Delete", safely(remove), "plain danger", { disabled: Boolean(job) }),
     ),
   ];
 }
@@ -678,6 +596,7 @@ function lessonView() {
 
 function openLesson(l) {
   lesson = l;
+  reading = Boolean(job);
   waiting = null;
   show("lesson");
   scrollTo(0, 0);
@@ -831,7 +750,7 @@ async function settingsView() {
       {},
       h("h2", {}, "Start fresh"),
       h("p", {}, lessons.length === 1 ? "You have 1 lesson saved here." : `You have ${lessons.length} lessons saved here.`),
-      button("Delete all lessons", safely(wipe), "plain danger", { disabled: Boolean(running) }),
+      button("Delete all lessons", safely(wipe), "plain danger", { disabled: Boolean(job) }),
     ),
   ];
 }
@@ -851,11 +770,16 @@ async function show(name = shown) {
 }
 
 /** Something finished while you may be on another screen: don't pull you away from it, and don't touch a form. */
-const refresh = () => shown !== "settings" && show();
+async function refresh() {
+  if (shown === "settings") return;
+  if (document.activeElement?.tagName !== "TEXTAREA") return show();
+  document.activeElement.addEventListener("blur", () => setTimeout(show, 400), { once: true }); // you are writing: wait until you leave, and let your click arrive first
+}
 
 for (const t of tabs) {
   t.addEventListener("click", () => {
-    if (!running) say("");
+    if (!job) say("");
+    if (t.dataset.view === "lesson") reading = false;
     show(t.dataset.view);
     scrollTo(0, 0);
   });
@@ -864,5 +788,8 @@ for (const t of tabs) {
 // if the open page already has notes, show them
 const tab = await activeTab();
 if (tab?.url?.startsWith("http")) lesson = (await store.getLesson(store.lessonId(tab.url))) ?? null;
-show("lesson");
+const atWork = await tell("state").catch(() => null); // it may have been working while this panel was closed
+await show("lesson");
+if (atWork) follow(atWork);
+else await safely(finished)();
 toFolder(); // lessons that were finished while the folder program was closed

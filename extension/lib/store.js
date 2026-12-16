@@ -1,8 +1,10 @@
 // Everything stays in this browser: chrome.storage.local, one entry per lesson.
+import { call } from "./background-call.js";
 import { cleanIdeas, cleanNotes } from "./notes.js";
 
 const PREFIX = "lesson:";
-const db = chrome.storage.local;
+const far = (method) => (value) => call("storage", method, value);
+const db = chrome.storage?.local ?? { get: far("get"), set: far("set"), remove: far("remove") }; // the hidden page has no storage of its own
 db.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" }); // the code we run inside web pages can't read your key
 
 const DEFAULT_VOICE = "Curious, warm and direct. Explains things like telling a friend, with sarcastic but kind humour. Simple words, short sentences.";
@@ -53,6 +55,14 @@ export function lessonId(address) {
 
 // lessons saved by an older version don't have every part yet
 const whole = (l) => l && { program: "", cues: [], text: "", until: "", worth: "", sent: false, ...l, notes: cleanNotes(l.notes) };
+// How the last job ended, for when the panel was closed. It's shown once.
+export const saveOutcome = (outcome) => db.set({ outcome });
+export async function takeOutcome() {
+  const { outcome } = await db.get("outcome");
+  if (outcome) await db.remove("outcome");
+  return outcome ?? null;
+}
+
 export const getLesson = async (id) => whole((await db.get(PREFIX + id))[PREFIX + id]);
 const saveAll = (lessons) => db.set(Object.fromEntries(lessons.map((l) => [PREFIX + l.id, l])));
 export const saveLesson = (lesson) => saveAll([lesson]);

@@ -1,4 +1,5 @@
 // Plays the lesson's video, listens to its tab, and writes down what is said.
+import { call } from "./background-call.js";
 import { Recorder, RATE, videoTime } from "./sound.js";
 
 // Runs inside the lesson page, so it must be complete on its own. `set` is only given when something must change.
@@ -20,10 +21,10 @@ export function controlVideo(set) {
 
 /**
  * Resolves when the video ends, when `finish` is called, or when the lesson is closed. `why` says which one it was.
- * `onCues` gets new words as they are understood, `onState` tells how it's going.
+ * `onCues` gets new words as they are understood, `onState` tells how it's going, `onControls` gets the buttons.
  */
-export async function listen({ tabId, frameId, from, speed, engine, audible, signal, sameLesson, onCues, onState }) {
-  const control = async (set = null) => (await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func: controlVideo, args: [set] }))[0]?.result;
+export async function listen({ tabId, frameId, from, options, engine, signal, sameLesson, onControls, onCues, onState }) {
+  const control = (set = null) => call("video", tabId, frameId, set);
 
   let jobs = 0; // pieces of sound that are still being turned into words
   let failure = null;
@@ -43,7 +44,7 @@ export async function listen({ tabId, frameId, from, speed, engine, audible, sig
 
     // 2. the sound of the tab
     try {
-      const id = await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+      const id = await call("tabSound", tabId);
       stream = await navigator.mediaDevices.getUserMedia({ audio: { mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: id } } });
     } catch (e) {
       throw new Error("Chrome didn't let me listen to this tab. Click the Lessonbook icon while you're on the lesson, then try again.", { cause: e });
@@ -54,7 +55,7 @@ export async function listen({ tabId, frameId, from, speed, engine, audible, sig
     const hear = (on) => {
       volume.gain.value = on ? 1 : 0;
     };
-    hear(audible);
+    hear(options.audible);
 
     const ears = new AudioContext({ sampleRate: RATE });
     contexts.push(speakers, ears);
@@ -76,21 +77,28 @@ export async function listen({ tabId, frameId, from, speed, engine, audible, sig
           wake();
         });
     };
-    tap.port.onmessage = ({ data }) => playing && understand(recorder.add(data));
+    let beat = 0;
+    tap.port.onmessage = ({ data }) => {
+      if (playing) understand(recorder.add(data));
+      if (performance.now() - beat > 450) wake(); // Chrome slows the timers of hidden pages down, but not the sound
+    };
 
     // 3. follow the video until it's over
     let finished = false;
-    let missed = 0;
+    let away = 0; // since when the page doesn't answer
     const finish = () => {
       finished = true;
       wake();
     };
+    onControls({ finish, hear, setSpeed: (s) => control({ speed: s }) });
+    const speed = Number(options.speed);
     recorder.mark({ t: from, speed }); // ready before the video starts, so the first word isn't cut
     playing = true;
     let last = await control({ t: from, speed, play: true });
     if (!last) throw new Error("The video disappeared from the page. Reload the lesson and try again.");
     while (!finished && !failure && stream.active) {
-      onState({ step: "listening", ...last, waiting: jobs, finish, hear, setSpeed: (s) => control({ speed: s }) });
+      onState({ step: "listening", ...last, waiting: jobs });
+      beat = performance.now();
       await new Promise((r) => {
         wake = r;
         setTimeout(r, 500);
@@ -98,11 +106,12 @@ export async function listen({ tabId, frameId, from, speed, engine, audible, sig
       const now = (await sameLesson()) ? await control().catch(() => null) : null;
       if (!now) {
         // a page that is busy can miss an answer. Only a long silence means the lesson was closed
-        if (++missed > 3) playing = false;
-        if (missed >= 20) break;
+        away ||= performance.now();
+        if (performance.now() - away > 2000) playing = false;
+        if (performance.now() - away > 10_000) break;
         continue;
       }
-      missed = 0;
+      away = 0;
       playing = !now.paused && !now.ended;
       if (playing) recorder.mark(now);
       last = now;

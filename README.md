@@ -43,8 +43,10 @@ It can't see what's drawn on the screen.
 - **Arabic mixed with English** works: choose "Arabic + English". It needs a graphics chip that supports WebGPU (most laptops from the last few years). The notes come out in the language you choose in Settings.
 - If you add a [Groq](https://console.groq.com) key, videos that aren't in English go to Groq instead: faster and more accurate, but the sound leaves your computer.
 - Play at x1, x1.5 or x2, skip or pause: the minutes in your notes stay right.
-- Turn off "Let me hear it too" and it listens in silence while you do something else. Keep the panel and the lesson's tab open.
-- What it hears is saved as it goes. Close the panel halfway, and you can continue from there.
+- **You can close the panel.** Listening and writing go on in the background. The icon shows "…" while it works, "✓" when your notes are ready and "!" if something went wrong.
+- The lesson's tab must stay open, because the video plays there. You can use other tabs meanwhile, and the laptop won't go to sleep by itself.
+- Turn off "Let me hear it too" and it listens in silence while you do something else.
+- What it hears is saved as it goes. If the lesson's tab is closed halfway, you can continue from there.
 - If it has to stop early, it tells you where and why, and offers to continue. It never writes half a lesson in silence.
 
 ## Your data
@@ -65,6 +67,8 @@ Keep the notes for yourself: lessons belong to the people who made them.
 | `lib/read-page.js` | Runs inside the lesson: finds the text, the captions and the place in the menu |
 | `lib/place.js` | Course, group and lesson from the address and the page |
 | `lib/transcript.js` | Reads every kind of transcript, and splits long ones |
+| `worker.js`, `lib/work.js` | A hidden page that does the long work, so the panel can be closed |
+| `background.js` | Opens the panel, and does for the hidden page what Chrome doesn't let it do |
 | `lib/listen.js`, `lib/sound.js`, `lib/engines.js`, `lib/listen-worker.js` | Follows the video, cuts the sound in quiet moments, turns it into text |
 | `lib/notes.js`, `lib/prompts.js` | Detailed notes part by part, then one last question to tie them together |
 | `lib/markdown.js`, `lib/folder.js` | The five files of a lesson, and sending them to your own program |

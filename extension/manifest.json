@@ -1,18 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Lessonbook",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxBW85FfMeVvUIaIs8ekmarYf3j7NucRg7kfUi+n78o93YY+jwPwIS2cI765Wc690PuAlrpqW7rmBm/7xYDfbqPu2LcrK2mZTCqnFMtlHPHUxBnRLWEeG90YF2bIfy+wIbrBODNxqFLNlHMDMTAR/DF2tkgdacuscoTfaoPiU6HVA0oROX3SzK7pW3sR1PYWUcb26cCIBiNddoMOUAZJVRHMeNW9W1o9Ks+aaS3VvVCaDzm2Xz7TfDwSzuKQCTx1DtQudHtO3RU3UYkULR9NWqjJW4moG1yFlszaLttXryH2Lb9BEqHlFNilMqcLQVrP8D7erh4OW51qI4+KymvZRGwIDAQAB",
   "description": "Turns online lessons and videos into notes you can study: summary, full explanation, transcript and content ideas, sorted by program.",
   "minimum_chrome_version": "123",
   "action": { "default_title": "Open Lessonbook" },
-  "background": { "service_worker": "background.js" },
+  "background": { "service_worker": "background.js", "type": "module" },
   "side_panel": { "default_path": "panel.html" },
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
-  "permissions": ["activeTab", "scripting", "sidePanel", "storage", "tabCapture", "unlimitedStorage"],
+  "permissions": ["activeTab", "offscreen", "power", "scripting", "sidePanel", "storage", "tabCapture", "unlimitedStorage"],
   "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
-  "cross_origin_embedder_policy": { "value": "require-corp" },
-  "cross_origin_opener_policy": { "value": "same-origin" },
   "host_permissions": ["https://api.deepseek.com/*", "https://api.groq.com/*", "http://127.0.0.1:4949/*"],
   "optional_host_permissions": ["https://*/*"]
 }

@@ -1,0 +1,134 @@
+// The long jobs: listening to a video, writing its notes, finding more ideas. They run in worker.html, not in the panel.
+// Each one returns what to tell you at the end.
+import { call } from "./background-call.js";
+import { arabicHint, groqEngine, localEngine, pageWords, usesGroq } from "./engines.js";
+import { sendLessons } from "./folder.js";
+import { listen } from "./listen.js";
+import { findIdeas, takeNotes } from "./notes.js";
+import { placeLesson } from "./place.js";
+import { mergeCues } from "./sound.js";
+import * as store from "./store.js";
+import { clock, isPartial } from "./transcript.js";
+
+/** How far we got in the video, when it isn't all of it: "17:40 of 38:12". */
+function reachedOnly({ cues, duration, heard, complete }) {
+  const last = cues.findLast((c) => c.t !== null);
+  const cut = heard ? !complete : isPartial(cues, duration);
+  return cut && last ? `${clock(last.t)}${duration ? ` of ${clock(duration)}` : ""}` : "";
+}
+
+async function toFolder() {
+  const folder = await sendLessons();
+  return folder ? `Saved in your folder: ${folder}` : "Your notes are ready.";
+}
+
+/** You may have written in "What I think" while this was running, so the ideas go into the newest version. */
+async function saveIdeas(id, { ideas, worth }) {
+  const now = await store.getLesson(id);
+  if (now) await store.saveLesson({ ...now, ideas: [...ideas, ...now.ideas], worth, sent: false });
+}
+
+export async function write({ page, signal, on }) {
+  if (!page.cues.length && page.text.length < 200) throw new Error("There's almost no text on this page, and no captions. Open a lesson, or paste its transcript.");
+  const place = placeLesson(page);
+  const settings = await store.getSettings();
+  const program = settings.programs.find((p) => p.id === page.program);
+  const id = store.lessonId(page.url);
+  const before = await store.getLesson(id);
+  let ideas = null;
+  const notes = await takeNotes({
+    ...page,
+    program,
+    title: place.title,
+    settings,
+    signal,
+    onStep: (note) => on.state({ step: "writing", note }),
+    onConcepts: (concepts) => {
+      const soFar = { title: place.title, notes: { concepts }, myNotes: before?.myNotes ?? "", ideas: before?.ideas ?? [] };
+      if (program?.content) ideas = findIdeas({ lesson: soFar, program, settings, signal }).catch((problem) => ({ problem }));
+    },
+  });
+  const sameCourse = (await store.allLessons()).find((l) => place.courseId && l.courseId === place.courseId);
+  const newest = await store.getLesson(id); // changed while the notes were made?
+  await store.saveLesson({
+    ...place,
+    id,
+    url: page.url,
+    title: newest?.title || place.title,
+    program: page.program ?? "",
+    course: newest?.course || sameCourse?.course || place.course,
+    group: newest?.group || place.group,
+    savedAt: new Date().toISOString(),
+    from: [page.cues.length && "the video's words", page.text && "the page's text"].filter(Boolean).join(" and "),
+    notes,
+    heard: Boolean(page.heard),
+    until: reachedOnly(page),
+    cues: page.cues,
+    text: page.text,
+    myNotes: newest?.myNotes ?? "", // taking notes again never erases what you wrote
+    ideas: newest?.ideas ?? [],
+    worth: newest?.worth ?? "",
+    sent: false,
+  });
+  on.saved(id);
+  if (ideas) on.state({ note: "The notes are ready. Looking for content ideas" });
+  const found = await ideas;
+  if (found?.ideas) await saveIdeas(id, found);
+  on.saved(id);
+  const done = await toFolder(); // the rest is worth keeping, even without ideas
+  if (found?.problem) throw found.problem;
+  return done;
+}
+
+export async function moreIdeas({ id, signal, on }) {
+  on.state({ note: "Looking for your own way to tell it" });
+  const settings = await store.getSettings();
+  const lesson = await store.getLesson(id);
+  await saveIdeas(id, await findIdeas({ lesson, program: settings.programs.find((p) => p.id === lesson.program), settings, signal }));
+  on.saved(id);
+  return toFolder();
+}
+
+/** Listens to the video in its tab, then writes the notes. */
+export async function hear({ page, options, signal, on }) {
+  const id = store.lessonId(page.url);
+  const settings = await store.getSettings();
+  const before = await store.getHeard(id);
+  let cues = before.spoken === options.spoken ? before.cues : []; // words heard in the wrong language are no use
+  let saving = Promise.resolve();
+  const keep = (complete) => {
+    const heard = { cues, complete, spoken: options.spoken };
+    saving = saving.then(() => store.saveHeard(id, heard));
+    return saving;
+  };
+  const engine = usesGroq(options.spoken, settings)
+    ? groqEngine({ key: settings.groqKey, language: options.spoken, hint: options.spoken === "ar" ? arabicHint(pageWords(placeLesson(page).title, page.text)) : "" })
+    : localEngine({ language: options.spoken, onLoading: ({ loaded, total }) => on.state({ step: "loading", loaded, total }) });
+  const result = await listen({
+    tabId: page.tabId,
+    frameId: page.videoFrame,
+    from: cues.at(-1)?.t ?? 0,
+    options,
+    engine,
+    signal,
+    sameLesson: async () => {
+      const address = await call("address", page.tabId).catch(() => "");
+      return Boolean(address) && store.lessonId(address) === id;
+    },
+    onControls: on.controls,
+    onCues: (fresh) => {
+      cues = mergeCues(cues, fresh);
+      on.state({ words: cues.slice(-2).map((c) => c.text).join(" ") });
+      keep(false).catch(console.error);
+    },
+    onState: on.state,
+  });
+  await keep(result.complete);
+  if (!cues.length) throw new Error("I didn't hear anyone speak. Check that the video has sound, then try again.");
+  const { complete, why } = result;
+  if (!complete && why !== "you") {
+    const reason = why === "sound" ? "Chrome stopped giving me the sound" : "the lesson's tab was closed or changed";
+    throw new Error(`I only reached ${clock(result.t)}${result.duration ? ` of ${clock(result.duration)}` : ""}, because ${reason}. What I heard is saved. Open the lesson again, click the Lessonbook icon, then “Take notes from this page” to continue.`);
+  }
+  return write({ page: { ...page, cues, heard: true, complete }, signal, on });
+}

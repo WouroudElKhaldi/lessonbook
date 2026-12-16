@@ -27,6 +27,9 @@ export function localEngine({ language, onLoading }) {
   return { longest: 29, ready: () => send(null), hear: send, stop: () => worker.terminate() };
 }
 
+/** English is easy enough for any computer. For the rest, Groq is better, if you chose to add a key. */
+export const usesGroq = (spoken, settings) => spoken !== "en" && Boolean(settings.groqKey);
+
 const GROQ = "https://api.groq.com/openai/v1/audio/transcriptions";
 
 /** The full-size Whisper on Groq's computers: faster, and better with mixed languages. The sound is sent to Groq. */

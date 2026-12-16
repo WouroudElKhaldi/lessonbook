@@ -19,8 +19,16 @@ manifest.host_permissions.push("http://localhost/*");
 writeFileSync(join(work, "extension/manifest.json"), JSON.stringify(manifest));
 
 const fixture = (name) => readFileSync(join(root, "tests/fixtures", name));
-const server = createServer((req, res) => {
+let slow = 0; // how long the fake DeepSeek thinks, in ms
+const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url, "http://localhost");
+  if (pathname === "/deepseek") {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const content = JSON.stringify(deepSeek(JSON.parse(body)));
+    await new Promise((r) => setTimeout(r, slow));
+    return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content } }] }));
+  }
   if (pathname === "/video.webm") {
     const body = fixture("video.webm");
     const from = Number(/bytes=(\d+)/.exec(req.headers.range)?.[1] ?? 0); // seeking needs ranges
@@ -33,6 +41,8 @@ const server = createServer((req, res) => {
   res.writeHead(200, { "Content-Type": "text/html" }).end(html);
 }).listen(0);
 await new Promise((r) => server.once("listening", r));
+const ai = join(work, "extension/lib/ai.js");
+writeFileSync(ai, readFileSync(ai, "utf8").replace("https://api.deepseek.com/chat/completions", `http://localhost:${server.address().port}/deepseek`));
 const site = `http://localhost:${server.address().port}/courses/garden-basics/chapters`;
 
 // the small program on the computer that takes finished lessons
@@ -91,10 +101,6 @@ async function until(what, check) {
 
 let failed = false;
 try {
-  await context.route("https://api.deepseek.com/**", async (route) => {
-    const content = JSON.stringify(deepSeek(route.request().postDataJSON()));
-    await route.fulfill({ json: { choices: [{ finish_reason: "stop", message: { content } }] } });
-  });
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
   const id = new URL(worker.url()).host;
 
@@ -153,6 +159,7 @@ try {
 
   // own notes, then ideas
   await panel.getByRole("textbox", { name: "My notes" }).fill("This is me and the gym.");
+  await panel.getByRole("textbox", { name: "My notes" }).blur();
   await panel.getByText("My gym bag talks to my sofa.").first().waitFor();
   const had = taken.length;
   await click("Find more ideas");
@@ -244,6 +251,26 @@ try {
   await panel.getByRole("button", { name: "Take notes from this page" }).waitFor();
   assert.equal(asked.length, ideasBefore + 4, "video, page, overview, summary");
   assert.equal(asked.slice(ideasBefore).some((a) => a.includes("What the creator wrote")), false, "no content ideas for this program");
+
+  // the panel can be closed while the notes are made
+  slow = 1500;
+  await click("Take notes from this page");
+  await panel.getByText("You can close this panel.").waitFor();
+  await panel.goto("about:blank");
+  await until("the notes are finished without the panel", () => taken.length === sentBefore + 4);
+  await until("the icon says it's done", () => worker.evaluate(async () => (await chrome.action.getBadgeText({})) === "✓"));
+  // closed again in the middle, and opened before the end: it shows what is going on
+  await panel.goto(`chrome-extension://${id}/panel.html`);
+  await panel.getByText("Saved in your folder").waitFor();
+  assert.equal(await worker.evaluate(() => chrome.action.getBadgeText({})), "");
+  await page.bringToFront();
+  await click("Take notes from this page");
+  await panel.getByText("You can close this panel.").waitFor();
+  await panel.reload();
+  await panel.getByText("You can close this panel.").waitFor();
+  await click("Stop");
+  await panel.getByText("Stopped.").waitFor();
+  slow = 0;
 
   await panel.emulateMedia({ colorScheme: "dark" });
   await click("Ideas");
