@@ -280,6 +280,33 @@ try {
   await panel.getByLabel("DeepSeek key").waitFor();
   await panel.screenshot({ path: join(shots, "settings-dark.png"), fullPage: true });
 
+  // the big page, in its own tab
+  const [big] = await Promise.all([
+    context.waitForEvent("page"),
+    (async () => {
+      await click("Courses");
+      await panel.locator(".program").first().waitFor();
+      await click("Open all my lessons on a big page");
+    })(),
+  ]);
+  big.on("pageerror", (e) => errors.push(e.message));
+  await big.setViewportSize({ width: 1280, height: 860 });
+  await big.locator("aside a", { hasText: "Small Steps Beat Big Plans" }).click();
+  await big.getByRole("heading", { name: "Small Steps Beat Big Plans" }).waitFor();
+  await big.screenshot({ path: join(shots, "page-summary.png") });
+  for (const name of ["Notes", "Content ideas", "Transcript", "Explanation"]) await big.getByRole("button", { name, exact: true }).click();
+  await big.getByRole("button", { name: "Open all" }).click();
+  assert.equal(await big.locator("main img").count(), 0, "text from the AI must stay text");
+  await big.getByText("Doing a little every day beats doing a lot once.").waitFor();
+  await big.screenshot({ path: join(shots, "page-explanation.png") });
+  await big.getByRole("searchbox").fill("running shoes");
+  assert.equal(await big.locator("aside a").count(), 1, "search reads the transcripts too");
+  await big.setViewportSize({ width: 390, height: 800 });
+  assert.equal(await big.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await big.close();
+  await click("Settings");
+  await panel.getByLabel("DeepSeek key").waitFor();
+
   // start fresh: no lesson stays, the key and the programs do
   await click("Delete all lessons");
   await panel.getByText("Every lesson is deleted.").waitFor();

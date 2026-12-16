@@ -1,4 +1,5 @@
 import { call } from "./lib/background-call.js";
+import { h } from "./lib/dom.js";
 import { usesGroq } from "./lib/engines.js";
 import { sendLessons } from "./lib/folder.js";
 import { ideaMarkdown, lessonMarkdown } from "./lib/markdown.js";
@@ -18,20 +19,11 @@ let reading = false; // you opened another lesson while it works
 
 // ---------- small helpers ----------
 
-/** Builds an element. Text always goes in as text, never as HTML: it comes from web pages and from an AI. */
-function h(tag, props = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k in el) el[k] = v;
-    else el.setAttribute(k, v);
-  }
-  el.append(...children.flat().filter(Boolean));
-  return el;
-}
 const prose = (text) => h("p", { className: "prose", dir: "auto" }, text);
 const button = (text, onclick, kind = "plain", props = {}) => h("button", { type: "button", className: kind, onclick, ...props }, text);
 const programOf = (l) => programs.find((p) => p.id === l.program);
+/** The big page, in a normal tab. */
+const openPage = (id = "") => chrome.tabs.create({ url: chrome.runtime.getURL(`library.html#${encodeURIComponent(id)}`) });
 const path = (l) => h("p", { className: "quiet", dir: "auto" }, [programOf(l)?.name, l.course, l.group].filter(Boolean).join(" › "));
 
 function say(text, kind = "") {
@@ -499,6 +491,7 @@ function lessonView() {
       path(shownLesson),
       h("h1", { className: "selected", dir: "auto" }, shownLesson.title, h("i"), h("i"), h("i"), h("i")),
       h("p", { className: "quiet" }, `Made from ${shownLesson.from}. `, h("a", { href: shownLesson.url, target: "_blank", rel: "noreferrer" }, "Open the lesson")),
+      button("Read it on a big page", () => openPage(shownLesson.id)),
       h(
         "details",
         {},
@@ -639,7 +632,7 @@ async function coursesView() {
     "aria-label": "Search in all your notes",
     oninput: (e) => draw(e.target.value.trim().toLowerCase()),
   });
-  return [search, tree];
+  return [button("Open all my lessons on a big page", () => openPage(), "main"), search, tree];
 }
 
 async function ideasView() {

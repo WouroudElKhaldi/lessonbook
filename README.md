@@ -12,6 +12,8 @@ One book for everything you learn online. A Chrome extension that turns the less
 
 Everything is sorted by **program › course › group › lesson**, in the platform's own order. The course and lesson come from the address, the group comes from the lesson menu on the page. You can change all of them.
 
+**Read it on a big page** opens all your lessons in a normal tab, with a list on the side and a search. It works without internet.
+
 **Programs** are the things you follow: a software accelerator, a guitar channel on YouTube, a project management course on Coursera. Lessonbook asks once per course, and remembers. The AI is told what the program is about, and you choose for each one if you want content ideas from it. On YouTube, the channel is the course.
 
 ## Install
