@@ -5,7 +5,7 @@ import { usesGroq } from "./lib/engines.js";
 import { sendLessons } from "./lib/folder.js";
 import { ideaMarkdown, lessonMarkdown } from "./lib/markdown.js";
 import { courseTree, placeLesson } from "./lib/place.js";
-import { readFrame, seekVideo } from "./lib/read-page.js";
+import { readFrame, readMenu, seekVideo } from "./lib/read-page.js";
 import * as store from "./lib/store.js";
 import { clock, isPartial, parseClock, parseTranscript, transcriptText } from "./lib/transcript.js";
 
@@ -76,12 +76,18 @@ async function inject(tabId, func, args = []) {
   }
 }
 
+async function menuOf(tabId) {
+  const [top] = await chrome.scripting.executeScript({ target: { tabId }, func: readMenu });
+  return top.result;
+}
+
 async function readLesson() {
   const tab = await activeTab();
   const frames = (await inject(tab.id, readFrame)).filter((f) => f.result);
   const top = frames.find((f) => f.frameId === 0)?.result;
   if (!top) throw new Error("This page didn't answer. Reload it and try again.");
   const inside = frames.filter((f) => f.frameId !== 0).map((f) => f.result);
+  const menu = await menuOf(tab.id);
 
   // the captions with the most words win, whether they were in the video or written on the page
   const size = (cues) => cues.reduce((n, c) => n + c.text.length, 0);
@@ -90,6 +96,7 @@ async function readLesson() {
   const alreadyRead = new Set(inside.map((f) => new URL(f.url).origin));
   return {
     ...top,
+    ...menu,
     tabId: tab.id,
     videoFrame: withVideo?.frameId ?? null,
     text: [top.text, ...inside.filter((f) => !f.hasVideo && f.text.length > 300).map((f) => f.text)].join("\n\n").trim(),
@@ -145,13 +152,14 @@ const toFolder = safely(async (asked = false) => {
 const tell = (what, value) => chrome.runtime.sendMessage({ to: "worker", do: what, value });
 const stop = () => tell("stop");
 
-/** Hands a job to the hidden page. From here on, this panel may be closed. */
+/** Hands a job to the hidden page. Once it has started there, this panel may be closed. */
 async function work(task, state) {
   waiting = null;
   reading = false;
-  follow({ kind: task.kind, step: "writing", words: "", note: "", options: task.options, ...state });
+  follow({ kind: task.kind, step: "writing", words: "", note: "", options: task.options, ...state, starting: true });
   try {
     await call("start", task);
+    if (job) follow({ ...job, note: job.note || state.note, starting: false });
   } catch (e) {
     job = null;
     listening = null;
@@ -172,7 +180,7 @@ function follow(state) {
   job = state;
   if (state.step === "writing") {
     listening = null;
-    if (state.note) say(`${state.note}. You can close this panel.`, "busy");
+    if (state.note) say(state.starting ? state.note : `${state.note}. You can close this panel.`, "busy");
   } else {
     listening ??= listeningView(state.options);
     listening.update(state);
@@ -788,7 +796,13 @@ for (const t of tabs) {
 
 // if the open page already has notes, show them
 const tab = await activeTab();
-if (tab?.url?.startsWith("http")) lesson = (await store.getLesson(store.lessonId(tab.url))) ?? null;
+if (tab?.url?.startsWith("http")) {
+  // the menu of this page may know the real names of modules that older lessons don't have
+  await menuOf(tab.id)
+    .then((menu) => store.tidyCourses({ ...placeLesson(menu), modules: menu.modules }))
+    .catch(() => {}); // no access to this page: nothing to learn from it
+  lesson = (await store.getLesson(store.lessonId(tab.url))) ?? null;
+}
 const atWork = await tell("state").catch(() => null); // it may have been working while this panel was closed
 await show("lesson");
 if (atWork) follow(atWork);

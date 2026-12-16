@@ -7,7 +7,7 @@ import http from "node:http";
 import path from "node:path";
 import { cleanIdeas, cleanNotes } from "../extension/lib/notes.js";
 
-const PORT = 4950;
+const PORT = Number(process.env.BOOK_PORT ?? 4950); // the extension only knows 4950, the tests use another one
 const HERE = `http://127.0.0.1:${PORT}`;
 const EXTENSION = "chrome-extension://ofiipehganfnfiiaifmgkbidaokamjgl"; // fixed by the "key" in its manifest
 const root = path.join(import.meta.dirname, "..");

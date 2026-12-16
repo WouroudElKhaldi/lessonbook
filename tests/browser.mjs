@@ -5,8 +5,9 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { bookServer, openShelf } from "../book/server.mjs";
 
+process.env.BOOK_PORT = "4951"; // your own book may be open
+const { bookServer, openShelf } = await import("../book/server.mjs");
 const root = join(import.meta.dirname, "..");
 const shots = join(root, "tests/output");
 mkdirSync(shots, { recursive: true });
@@ -17,7 +18,9 @@ cpSync(join(root, "extension"), join(work, "extension"), { recursive: true });
 rmSync(join(work, "extension/my-voice.txt"), { force: true });
 const manifest = JSON.parse(readFileSync(join(work, "extension/manifest.json"), "utf8"));
 manifest.host_permissions.push("http://localhost/*");
-writeFileSync(join(work, "extension/manifest.json"), JSON.stringify(manifest));
+writeFileSync(join(work, "extension/manifest.json"), JSON.stringify(manifest).replaceAll(":4950/", ":4951/"));
+const bookJs = join(work, "extension/lib/book.js");
+writeFileSync(bookJs, readFileSync(bookJs, "utf8").replace(":4950", ":4951"));
 
 const fixture = (name) => readFileSync(join(root, "tests/fixtures", name));
 let slow = 0; // how long the fake DeepSeek thinks, in ms
@@ -37,6 +40,7 @@ const server = createServer(async (req, res) => {
     return res.end(body.subarray(from));
   }
   if (pathname === "/captions.vtt") return res.writeHead(200, { "Content-Type": "text/vtt" }).end(fixture("captions.vtt"));
+  if (pathname.startsWith("/courses/pots-and-plants/")) return res.writeHead(200, { "Content-Type": "text/html" }).end(fixture("buttons.html").toString().replace(/ aria-current="page"/, pathname.endsWith("/1.2-finding-the-light") ? "$&" : ""));
   let html = fixture("lesson.html").toString();
   if (pathname.endsWith("/rest-day")) html = html.replace(/<track[^>]*>/, "");
   res.writeHead(200, { "Content-Type": "text/html" }).end(html);
@@ -291,13 +295,13 @@ try {
   await click("Open my book");
   await panel.getByText("Your book is closed.").waitFor();
   assert.equal(shelf.lessons().length, 0);
-  await new Promise((ok, no) => book.once("listening", ok).once("error", () => no(new Error("Port 4950 is busy: close your book first."))).listen(4950, "127.0.0.1"));
+  await new Promise((ok, no) => book.once("listening", ok).once("error", () => no(new Error("Port 4951 is busy."))).listen(4951, "127.0.0.1"));
   const big = await context.newPage();
   big.on("pageerror", (e) => errors.push(e.message));
   big.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   big.on("dialog", (d) => d.accept());
   await big.setViewportSize({ width: 1280, height: 860 });
-  await big.goto("http://127.0.0.1:4950/"); // the page itself asks the extension, the panel isn't needed
+  await big.goto("http://127.0.0.1:4951/"); // the page itself asks the extension, the panel isn't needed
   await big.locator(".cover").waitFor();
   assert.equal(shelf.lessons().length, 2);
   assert.equal(await big.locator("#note").isVisible(), false);
@@ -335,6 +339,24 @@ try {
   const [fromPanel] = await Promise.all([context.waitForEvent("page"), click("Open my book")]);
   await fromPanel.locator(".cover").waitFor();
   await fromPanel.close();
+  await click("Settings");
+  await panel.getByLabel("DeepSeek key").waitFor();
+
+  // a menu made of buttons: the lesson above isn't the module
+  await page.goto(`${site.replace("garden-basics", "pots-and-plants")}/1.2-finding-the-light`);
+  await page.bringToFront();
+  await click("Lesson");
+  await click("Take notes from this page");
+  await panel.getByText("Which program is this lesson from?").waitFor();
+  await click("Continue");
+  await panel.getByRole("heading", { name: "1.2 Finding the Light" }).waitFor();
+  assert.equal(await panel.locator("header .quiet").first().innerText(), "Guitar › Pots & Plants for Small Balconies › Module 1: Water & Light");
+  // the same menu without a mark on the current line
+  await page.goto(`${site.replace("garden-basics", "pots-and-plants")}/1.3-first-pot`);
+  const unmarked = await worker.evaluate(async () => (await chrome.tabs.query({})).find((t) => t.url?.endsWith("/1.3-first-pot")).id);
+  const menu = await panel.evaluate(async (tabId) => (await chrome.scripting.executeScript({ target: { tabId }, func: (await import("./lib/read-page.js")).readMenu }))[0].result, unmarked);
+  assert.deepEqual([menu.group, menu.modules], ["Module 1: Water & Light", ["Module 1: Water & Light", "Module 2: Starting Small"]]);
+  await panel.getByText("Your notes are ready").or(panel.getByText("Saved in your folder")).first().waitFor();
   await click("Settings");
   await panel.getByLabel("DeepSeek key").waitFor();
 

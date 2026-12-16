@@ -42,35 +42,7 @@ export async function readFrame() {
     if (transcript.length < 200) [transcript, transcriptEl] = ["", null]; // a "Show transcript" button, not a transcript
   }
 
-  // 3. Where the lesson sits in the course menu
-  const trim = (p) => p.replace(/\/+$/, "");
-  const folder = (p) => trim(p).replace(/[^/]*$/, "");
-  const here = trim(location.pathname);
-  const menu = [...document.querySelectorAll("a[href]")].filter(
-    (a) => a.origin === location.origin && here.split("/").length > 2 && folder(a.pathname) === folder(here),
-  );
-  const paths = [...new Set(menu.map((a) => trim(a.pathname)))];
-  const current = menu.find((a) => trim(a.pathname) === here) || document.querySelector('[aria-current="page"], [aria-current="true"]');
-  const label = (el) => {
-    const lines = (el?.innerText || "").replace(/\d+(:\d{2})+|\d+\s*\/\s*\d+/g, "").split("\n"); // without "11:15" or "3/5"
-    return lines.map(clean).find((l) => /\p{L}/u.test(l)) || "";
-  };
-  let group = "";
-  // from the current lesson, go back and up until a line that isn't a lesson: that's the group's name
-  for (let el = current; el && !group && !el.matches("body, nav, aside, main"); el = el.parentElement) {
-    for (let prev = el.previousElementSibling; prev && !group; prev = prev.previousElementSibling) {
-      if (menu.some((a) => prev.contains(a))) continue;
-      group = label(prev);
-    }
-  }
-  if (/%|complete|^(expand|collapse|search|back)\b/i.test(group) || group.length > 90) group = "";
-  // every short text that could be the real name of the course or of the lesson
-  const names = [...document.querySelectorAll("h1, h2, h3, a, aside *, nav *, header *")]
-    .filter((el) => el.childElementCount < 3)
-    .map((el) => clean(el.innerText).split("\n")[0])
-    .filter((t) => t.length > 2 && t.length < 120 && !/^\d+[.)]/.test(t)); // "2. Small steps" is a chapter of the text
-
-  // 4. The written lesson
+  // 3. The written lesson
   let text = "";
   if (youtube) {
     text = document.querySelector("ytd-watch-metadata #description-inline-expander")?.innerText || "";
@@ -105,10 +77,6 @@ export async function readFrame() {
     title: clean(heading?.innerText) || clean(document.title),
     channel: youtube ? clean(document.querySelector("ytd-watch-metadata ytd-channel-name a")?.innerText) : "", // YouTube has no courses
     site: location.hostname.replace(/^www\./, ""),
-    menuTitle: paths.includes(here) ? label(current) : "",
-    group,
-    order: paths.includes(here) ? paths.indexOf(here) : null,
-    names: [...new Set(names)].slice(0, 800),
     text,
     transcript: clean(transcript),
     cues: cues.filter((c) => c.text),
@@ -118,6 +86,72 @@ export async function readFrame() {
     players: [...document.querySelectorAll("iframe")]
       .filter((f) => f.clientWidth >= 300 && f.clientHeight >= 160 && /^https:/.test(f.src) && new URL(f.src).origin !== location.origin)
       .map((f) => new URL(f.src).origin),
+  };
+}
+
+/** Where the lesson sits in the course menu: its module, its neighbours and their names. Some menus are links, others are only buttons. */
+export function readMenu() {
+  const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
+  const label = (el) => {
+    const lines = (el?.innerText || "").replace(/\d+(:\d{2})+|\d+\s*\/\s*\d+/g, "").split("\n"); // without "11:15" or "3/5"
+    return lines.map(clean).find((l) => /\p{L}/u.test(l)) || "";
+  };
+  const words = (t) => t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+  const trim = (p) => p.replace(/\/+$/, "");
+  const folder = (p) => trim(p).replace(/[^/]*$/, "");
+  const here = trim(location.pathname);
+  const links = [...document.querySelectorAll("a[href]")].filter(
+    (a) => a.origin === location.origin && here.split("/").length > 2 && folder(a.pathname) === folder(here),
+  );
+  const paths = [...new Set(links.map((a) => trim(a.pathname)))];
+
+  // the lesson's own line in the menu
+  let slug = here.split("/").pop();
+  try {
+    slug = decodeURIComponent(slug);
+  } catch {}
+  const isThis = (el) => words(label(el)) === words(slug);
+  const marked = [...document.querySelectorAll('[aria-current="page"], [aria-current="true"], [aria-current="step"]')];
+  const current =
+    links.find((a) => trim(a.pathname) === here) ||
+    marked.find(isThis) ||
+    marked[0] ||
+    [...document.querySelectorAll("button, li, [role], div, span, p")].findLast((el) => el.childElementCount === 0 && isThis(el) && getComputedStyle(el).cursor === "pointer");
+
+  // from there, go back and up until a line that isn't a lesson: that's the module's name
+  const shape = (el) => [el, ...el.children].map((x) => x.tagName).join(" ");
+  const isLesson = (prev, el) => (links.includes(current) ? links.some((a) => prev.contains(a)) : shape(prev) === shape(el));
+  let group = "";
+  for (let el = current; el && !group && !el.matches("body, nav, aside, main"); el = el.parentElement) {
+    for (let prev = el.previousElementSibling; prev && !group; prev = prev.previousElementSibling) if (!isLesson(prev, el)) group = label(prev);
+  }
+  if (/%|complete|^(expand|collapse|search|back)\b/i.test(group) || group.length > 90) group = "";
+
+  // the whole menu: everything around that line, until the video or the text begins
+  let box = current;
+  while (box && box.parentElement !== document.body && box.parentElement && !box.parentElement.querySelector("video, iframe, main, article, pre, textarea")) box = box.parentElement;
+  const inMenu = [...(box ?? document).querySelectorAll(box ? "*" : "aside *, nav *")].filter((el) => el.childElementCount < 3);
+  // "Module 2: HTML for Structure", for every module, also the closed ones
+  const modules = new Map();
+  for (const el of inMenu.sort((a, b) => a.childElementCount - b.childElementCount)) {
+    const name = label(el);
+    const number = /^(?:module|unit|week|section|chapter|part|level|الوحدة|القسم)\s*(\d+)(?![\d.]*\d)/i.exec(name)?.[1];
+    if (number && name.length < 120 && !modules.has(number)) modules.set(number, name);
+  }
+  // every short text that could be the real name of the course or of the lesson
+  const names = [...inMenu, ...document.querySelectorAll("h1, h2, h3, a, aside *, nav *, header *")]
+    .filter((el) => el.childElementCount < 3)
+    .map((el) => label(el))
+    .filter((t) => t.length > 2 && t.length < 120 && !/^\d+[.)]\s/.test(t)); // "2. Small steps" is a chapter of the text
+
+  return {
+    url: location.href,
+    site: location.hostname.replace(/^www\./, ""),
+    menuTitle: paths.includes(here) ? label(current) : "",
+    group,
+    modules: [...modules.values()],
+    order: paths.includes(here) ? paths.indexOf(here) : null,
+    names: [...new Set(names)].slice(0, 800),
   };
 }
 

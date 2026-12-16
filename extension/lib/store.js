@@ -1,6 +1,7 @@
 // Everything stays in this browser: chrome.storage.local, one entry per lesson.
 import { call } from "./background-call.js";
 import { cleanIdeas, cleanNotes } from "./notes.js";
+import { tidyCourse } from "./place.js";
 
 const PREFIX = "lesson:";
 const far = (method) => (value) => call("storage", method, value);
@@ -70,6 +71,15 @@ export const saveLesson = (lesson) => saveAll([lesson]);
 export async function changeCourse(lesson, changes) {
   const same = lesson.courseId ? (await allLessons()).filter((l) => l.courseId === lesson.courseId) : [lesson];
   await saveAll(same.map((l) => ({ ...l, ...changes, sent: false })));
+}
+/** Puts lessons under their right module. `seen` is what a page's menu says about its course: { courseId, course, modules }. */
+export async function tidyCourses(seen = {}) {
+  const byCourse = Object.groupBy((await allLessons()).filter((l) => l.courseId), (l) => l.courseId);
+  const changed = Object.entries(byCourse).flatMap(([courseId, list]) => {
+    const tidy = tidyCourse(list, courseId === seen.courseId ? seen : {});
+    return tidy.filter((l, i) => l !== list[i]).map((l) => ({ ...l, sent: false }));
+  });
+  if (changed.length) await saveAll(changed);
 }
 export const deleteLesson = (id) => db.remove([PREFIX + id, HEARD + id]);
 export async function allLessons() {

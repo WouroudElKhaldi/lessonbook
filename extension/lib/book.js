@@ -16,6 +16,7 @@ async function versionOf(text) {
 
 /** Sends what is new or changed. Returns how many lessons, or null when the book is closed: they go the next time it opens. */
 export async function fillBook() {
+  await store.tidyCourses();
   const has = await bookHas();
   if (!has) return null;
   const { programs } = await store.getSettings();

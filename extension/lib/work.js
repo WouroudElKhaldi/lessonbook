@@ -73,6 +73,7 @@ export async function write({ page, signal, on }) {
     worth: newest?.worth ?? "",
     sent: false,
   });
+  await store.tidyCourses({ ...place, modules: page.modules });
   on.saved(id);
   if (ideas) on.state({ note: "The notes are ready. Looking for content ideas" });
   const found = await ideas;

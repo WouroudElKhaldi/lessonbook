@@ -9,7 +9,7 @@ import { askJson } from "../extension/lib/ai.js";
 import { groqEngine, pageWords, realSpeech } from "../extension/lib/engines.js";
 import { lessonFiles, lessonMarkdown } from "../extension/lib/markdown.js";
 import { cleanIdeas, cleanNotes, findIdeas, mergeConcepts, takeNotes } from "../extension/lib/notes.js";
-import { courseTree, placeLesson, realName, slugs } from "../extension/lib/place.js";
+import { courseTree, placeLesson, realName, slugs, tidyCourse } from "../extension/lib/place.js";
 import { mergeCues, quietPoint, RATE, Recorder, sentences, unloop, videoTime } from "../extension/lib/sound.js";
 import { clock, isPartial, parseClock, parseTranscript, splitText, transcriptText } from "../extension/lib/transcript.js";
 
@@ -51,6 +51,28 @@ test("courses keep the order of the platform, not the order you studied in", () 
   const [course] = courseTree([l("Third", "Skills", 2), l("Second", "Start", 1), l("First", "Start", 0)]);
   assert.equal(course.count, 3);
   assert.deepEqual(course.groups.map((g) => [g.name, g.lessons.map((x) => x.title)]), [["Start", ["First", "Second"]], ["Skills", ["Third"]]]);
+});
+
+test("a lesson is never the module of the next lesson", () => {
+  const l = (slug, title, group) => ({ url: `https://site.dev/courses/balcony-gardens/chapters/${slug}`, title, group, order: null, courseId: "x/g", course: "Balcony gardens", savedAt: "2026-01-01" });
+  const saved = [
+    l("2.1-pots", "2.1 Pots", "2.0 Tools"),
+    l("1.2-light", "1.2 Light", "1.1 How plants drink"),
+    l("2.10-shade", "2.10 Shade", "2.9 A lesson I didn't save"),
+    l("2.0-tools", "🪴 2.0 Tools", "Module 2: Start small"),
+    l("1.1-how-plants-drink", "🌱 How plants drink", ""),
+  ];
+  const shown = (list) => courseTree(list).flatMap((c) => c.groups.map((g) => [g.name, g.lessons.map((x) => x.title)]));
+  const tidy = tidyCourse(saved);
+  assert.deepEqual(shown(tidy), [["Module 1", ["1.1 How plants drink", "1.2 Light"]], ["Module 2: Start small", ["2.0 Tools", "2.1 Pots", "2.10 Shade"]]]);
+  // later, a page shows the real names
+  const seen = tidyCourse(tidy, { modules: ["Module 1: Water & light", "Module 2: Start small"], course: "Balcony Gardens & More" });
+  assert.deepEqual(shown(seen)[0], ["Module 1: Water & light", ["1.1 How plants drink", "1.2 Light"]]);
+  assert.equal(seen[0].course, "Balcony Gardens & More");
+  assert.deepEqual(tidyCourse(seen).map((x, i) => x === seen[i]), seen.map(() => true), "nothing left to change");
+  // a course without modules, and your own group names, stay as they are
+  const free = [l("intro", "Intro", ""), l("next", "Next", "My favourites"), l("1.1-a", "1.1 A", "")];
+  assert.deepEqual(tidyCourse(free).map((x) => x.group), ["", "My favourites", ""]);
 });
 
 test("transcripts: srt, vtt, copied from YouTube, plain text", () => {
