@@ -80,6 +80,15 @@ const context = await chromium.launchPersistentContext(join(work, "profile"), {
   args: [`--disable-extensions-except=${join(work, "extension")}`, `--load-extension=${join(work, "extension")}`],
 });
 
+/** Waits for something that happens outside the page. */
+async function until(what, check) {
+  for (let i = 0; i < 150; i++) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`Never happened: ${what}`);
+}
+
 let failed = false;
 try {
   await context.route("https://api.deepseek.com/**", async (route) => {
@@ -118,11 +127,12 @@ try {
   await click("Continue");
   await panel.getByRole("heading", { name: "Small Steps Beat Big Plans" }).waitFor();
   assert.equal(await panel.locator("header .quiet").first().innerText(), "Green Thumbs › Garden Basics: Growing Your First Plants › First Harvest");
+  const [video, written] = ["says in the video", "written on the page"].map((kind) => asked.find((a) => a.includes(kind))); // asked at the same time
   assert.match(asked[0], /^Part of: Green Thumbs \(growing food at home\)/);
-  assert.match(asked[0], /\[0:00\] Imagine a person who buys running shoes/);
-  assert.match(asked[1], /Why big plans fail/);
-  assert.match(asked[1], /progress = small step/);
-  assert.doesNotMatch(asked[1], /No notes yet|Q&A|Expand All|80%/);
+  assert.match(video, /\[0:00\] Imagine a person who buys running shoes/);
+  assert.match(written, /Why big plans fail/);
+  assert.match(written, /progress = small step/);
+  assert.doesNotMatch(written, /No notes yet|Q&A|Expand All|80%/);
   assert.equal(await panel.locator(".concept img").count(), 0, "text from the AI must stay text");
 
   // everything arrives in the folder, in five files
@@ -207,8 +217,10 @@ try {
   await add.getByLabel("Name", { exact: true }).fill("Guitar");
   await add.getByRole("checkbox").uncheck();
   await panel.screenshot({ path: join(shots, "programs.png") });
+  const resent = taken.length;
   await click("Add it");
-  await panel.getByText("Saved.").waitFor();
+  await until("the renamed lessons are sent again", () => taken.length === resent + 2);
+  await panel.getByText("Saved in your folder").waitFor();
   await click("Lesson");
   await panel.getByText("Change the program, course or title").evaluate((el) => el.click());
   const sentBefore = taken.length;
@@ -220,13 +232,17 @@ try {
   await panel.screenshot({ path: join(shots, "courses.png") });
   await click("Lesson");
   await click("Save in my folder");
+  await until("both lessons are sent", () => taken.length === sentBefore + 2);
   await panel.getByText("Saved in your folder").waitFor();
   assert.deepEqual(taken.slice(sentBefore).map((t) => [t.program, t.content]), [["Guitar", false], ["Guitar", false]]);
 
   // the course is known now, so it doesn't ask again
   const ideasBefore = asked.length;
   await click("Take notes from this page");
-  await panel.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Saved in your folder"));
+  await until("the new notes are sent", () => taken.length === sentBefore + 3);
+  await panel.getByText("Saved in your folder").waitFor();
+  await panel.getByRole("button", { name: "Take notes from this page" }).waitFor();
+  assert.equal(asked.length, ideasBefore + 4, "video, page, overview, summary");
   assert.equal(asked.slice(ideasBefore).some((a) => a.includes("What the creator wrote")), false, "no content ideas for this program");
 
   await panel.emulateMedia({ colorScheme: "dark" });

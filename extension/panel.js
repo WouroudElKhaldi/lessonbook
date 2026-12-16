@@ -157,6 +157,9 @@ const write = safely(async (page) => {
     const place = placeLesson(page);
     const settings = await store.getSettings();
     const program = settings.programs.find((p) => p.id === page.program);
+    const id = store.lessonId(page.url);
+    const before = await store.getLesson(id);
+    let ideas = null;
     const notes = await takeNotes({
       ...page,
       program,
@@ -164,9 +167,11 @@ const write = safely(async (page) => {
       settings,
       signal: running.signal,
       onStep: (step) => say(`${step}. Keep this panel open.`, "busy"),
+      onConcepts: (concepts) => {
+        const soFar = { title: place.title, notes: { concepts }, myNotes: before?.myNotes ?? "", ideas: before?.ideas ?? [] };
+        if (program?.content) ideas = findIdeas({ lesson: soFar, program, settings, signal: running.signal }).catch((problem) => ({ problem }));
+      },
     });
-    const id = store.lessonId(page.url);
-    const before = await store.getLesson(id);
     const sameCourse = (await store.allLessons()).find((l) => place.courseId && l.courseId === place.courseId);
     lesson = {
       ...place,
@@ -189,15 +194,16 @@ const write = safely(async (page) => {
       sent: false,
     };
     await store.saveLesson(lesson);
-    await show("lesson");
-    if (program?.content) say("The notes are ready. Looking for content ideas, keep this panel open.", "busy");
-    const problem = program?.content && (await addIdeas(lesson, running.signal).catch((e) => e));
+    await refresh();
+    if (ideas) say("The notes are ready. Looking for content ideas, keep this panel open.", "busy");
+    const { ideas: fresh, worth, problem } = (await ideas) ?? {};
+    if (fresh) await store.saveLesson(Object.assign(lesson, { ideas: [...fresh, ...lesson.ideas], worth }));
     say("");
     await toFolder(); // the rest is worth keeping, even without ideas
     if (problem) throw problem;
   } finally {
     running = null;
-    await show("lesson");
+    await refresh();
   }
 });
 
@@ -516,7 +522,7 @@ const moreIdeas = safely(async () => {
     await toFolder();
   } finally {
     running = null;
-    await show();
+    await refresh();
   }
 });
 
@@ -843,6 +849,9 @@ async function show(name = shown) {
   const content = await VIEWS[name]();
   if (shown === name) view.replaceChildren(...content.filter(Boolean));
 }
+
+/** Something finished while you may be on another screen: don't pull you away from it, and don't touch a form. */
+const refresh = () => shown !== "settings" && show();
 
 for (const t of tabs) {
   t.addEventListener("click", () => {

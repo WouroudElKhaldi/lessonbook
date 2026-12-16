@@ -1,5 +1,5 @@
 import { askJson } from "./ai.js";
-import { pageWords } from "./engines.js";
+import { pageTitles, pageWords } from "./engines.js";
 import { about, ideasMessage, ideasPrompt, overviewPrompt, partMessage, partPrompt, studyPrompt } from "./prompts.js";
 import { clock, parseClock, splitText, transcriptText } from "./transcript.js";
 
@@ -69,7 +69,7 @@ export function mergeConcepts(concepts) {
 }
 
 /** Lesson in, notes out: every part gets its own detailed notes, then one last question ties them together. */
-export async function takeNotes({ title, program, text, cues, heard = false, settings, signal, onStep = () => {}, ask = askJson }) {
+export async function takeNotes({ title, program, text, cues, heard = false, settings, signal, onStep = () => {}, onConcepts = () => {}, ask = askJson }) {
   const parts = [
     ...splitText(transcriptText(cues)).map((t) => ({ kind: "video", text: t })),
     ...splitText(text).map((t) => ({ kind: "page", text: t })),
@@ -77,10 +77,19 @@ export async function takeNotes({ title, program, text, cues, heard = false, set
   const { key, model, lang } = settings;
   const all = { concepts: [], terms: [], code: [] };
 
-  for (const [i, part] of parts.entries()) {
-    onStep(parts.length > 1 ? `Understanding the lesson, part ${i + 1} of ${parts.length}` : "Understanding the lesson");
-    const user = partMessage({ title, program, ...part, index: i + 1, total: parts.length, known: all.concepts.map((c) => c.name), heard, words: pageWords(title, text) });
+  // every part at the same time: a long lesson takes about as long as a short one
+  let done = 0;
+  const step = () => onStep(parts.length > 1 ? `Understanding the lesson, ${done} of ${parts.length} parts done` : "Understanding the lesson");
+  step();
+  const answers = await Promise.all(parts.map(async (part, i) => {
+    const user = partMessage({ title, program, ...part, index: i + 1, total: parts.length, titles: parts.length > 1 ? pageTitles(text) : [], heard, words: pageWords(title, text) });
     const found = cleanNotes(await ask({ key, model, signal, system: partPrompt(lang), user }));
+    done++;
+    step();
+    return found;
+  }));
+  for (const [i, found] of answers.entries()) {
+    const part = parts[i];
     all.concepts.push(...found.concepts.map((c) => ({ ...c, time: part.kind === "video" ? realTime(c.time, cues) : "" })));
     all.terms.push(...found.terms.filter((t) => !all.terms.some((x) => x.term.toLowerCase() === t.term.toLowerCase())));
     all.code.push(...found.code);
@@ -88,11 +97,10 @@ export async function takeNotes({ title, program, text, cues, heard = false, set
   if (!all.concepts.length) throw new Error("I couldn't find anything to learn on this page. Is the lesson open?");
 
   all.concepts = mergeConcepts(all.concepts);
+  onConcepts(all.concepts); // what doesn't need the rest can start now
   onStep("Putting it together");
   const user = `${about(program)}Lesson: ${title}\n\n<notes>\n${JSON.stringify(all)}\n</notes>`;
-  const overview = await ask({ key, model, signal, system: overviewPrompt(lang), user });
-  onStep("Writing the short summary");
-  const { summary, study } = await ask({ key, model, signal, system: studyPrompt(lang), user });
+  const [overview, { summary, study }] = await Promise.all([overviewPrompt, studyPrompt].map((prompt) => ask({ key, model, signal, system: prompt(lang), user })));
   return cleanNotes({ ...overview, summary, study, ...all });
 }
 

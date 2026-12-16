@@ -99,8 +99,9 @@ try {
 
   assert.ok(await panel.evaluate(() => window.missed() <= 0));
   assert.equal(await panel.getByText("Only part of the video").count(), 0);
-  console.log(asked[0]);
-  for (const words of expected) assert.ok(asked[0].toLowerCase().includes(words.toLowerCase()), `not heard: ${words}`);
+  const spoken = asked.find((a) => a.includes("says in the video"));
+  console.log(spoken);
+  for (const words of expected) assert.ok(spoken.toLowerCase().includes(words.toLowerCase()), `not heard: ${words}`);
 
   // the words are kept: new notes don't listen again
   await click("Take notes from this page");

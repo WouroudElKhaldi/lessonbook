@@ -23,7 +23,8 @@ export function localEngine({ language, onLoading }) {
       jobs.set(id, { resolve, reject });
       worker.postMessage({ id, audio, language }, audio ? [audio.buffer] : []);
     });
-  return { longest: 25, ready: () => send(null), hear: send, stop: () => worker.terminate() };
+  // Whisper reads 30 s at once. Full pieces are faster, and have fewer cuts
+  return { longest: 29, ready: () => send(null), hear: send, stop: () => worker.terminate() };
 }
 
 const GROQ = "https://api.groq.com/openai/v1/audio/transcriptions";
@@ -75,9 +76,11 @@ export function realSpeech(segments = []) {
   return sentences(good.map((s) => ({ timestamp: [s.start, s.end], text: s.text ?? "" })), 0);
 }
 
+export const pageTitles = (text) => [...text.matchAll(/^## (.+)$/gm)].map((m) => m[1].replace(/^\d+[.)]\s*/, "")).slice(0, 40);
+
 /** The names and technical words of the lesson's page, so they are spelled right. */
 export function pageWords(title, text) {
-  const headings = [...text.matchAll(/^## (.+)$/gm)].map((m) => m[1].replace(/^\d+[.)]\s*/, ""));
+  const headings = pageTitles(text);
   const special = text.match(/\b(?:[A-Z]{2,}\w*|[A-Z][a-z]+[A-Z]\w*)\b/g) ?? []; // API, SaaS, LinkedIn, JavaScript
   let words = "";
   for (const w of new Set([title, ...special, ...headings])) if (w && words.length + w.length < 350) words += `${words && ", "}${w}`;

@@ -8,6 +8,7 @@ env.backends.onnx.wasm.wasmPaths = new URL("../vendor/", import.meta.url).href;
 
 // Measured on an i5 laptop with Intel Iris Xe graphics. The small model gets almost every English word right, even at
 // x2, but writes nonsense for Arabic. The large one understands Levantine Arabic, and needs the graphics chip.
+// whisper-small is lighter, but takes the same time there and gets almost twice as many Arabic words wrong.
 const SMALL = ["onnx-community/whisper-base", { device: "wasm", dtype: "q8" }];
 const LARGE = ["onnx-community/whisper-large-v3-turbo", { device: "webgpu", dtype: { encoder_model: "q4f16", decoder_model_merged: "q4f16" } }];
 

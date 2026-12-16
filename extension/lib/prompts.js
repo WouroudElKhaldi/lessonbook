@@ -26,7 +26,7 @@ time: copy the [time] of the line where the idea starts. Use null when the text 
 Rules:
 - Only what is in the lesson. Never add facts, and never guess what was on screen.
 - Every important idea gets its own entry. Merge repetitions. Skip greetings, sponsors and "subscribe".
-- If this part adds something to an idea that is already noted, use exactly the same name and write only what is new. If it adds nothing, leave it out.
+- The lesson is studied in several parts at the same time, and entries with the same name are joined later. When an idea is the subject of one of the page's titles, use that title as its name, word for word.
 - Simple words and short sentences. Explain a technical word the first time.
 - Empty lists are fine.
 - ${language(lang)} Keep code and technical names as they are.
@@ -35,10 +35,10 @@ Rules:
 /** The same word means different things in a guitar course and in a programming course. */
 export const about = (program) => (program ? `Part of: ${program.name}${program.about ? ` (${program.about})` : ""}\n` : "");
 
-export const partMessage = ({ title, program, kind, text, index, total, known, heard, words }) =>
+export const partMessage = ({ title, program, kind, text, index, total, titles, heard, words }) =>
   `${about(program)}Lesson: ${title}
 Part ${index} of ${total}, ${kind === "video" ? "what the teacher says in the video" : "what is written on the page"}.
-${heard && kind === "video" ? `A speech tool wrote this down, so some words are wrong, mostly names and technical words. Correct them from the context, and leave out what makes no sense. The teacher may speak Lebanese Arabic with English words in it, and an English word may be written in Arabic letters (ستارت أب is start-up): understand the meaning, and write technical words in English. Names and words on the lesson's page: ${words}.\n` : ""}${known.length ? `Already noted: ${known.join(" · ")}\n` : ""}
+${heard && kind === "video" ? `A speech tool wrote this down, so some words are wrong, mostly names and technical words. Correct them from the context, and leave out what makes no sense. The teacher may speak Lebanese Arabic with English words in it, and an English word may be written in Arabic letters (ستارت أب is start-up): understand the meaning, and write technical words in English. Names and words on the lesson's page: ${words}.\n` : ""}${titles.length ? `Titles on the page: ${titles.join(" · ")}\n` : ""}
 <lesson>
 ${text}
 </lesson>`;
