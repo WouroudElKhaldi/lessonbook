@@ -50,13 +50,13 @@ export function realName(slug, names) {
   return best.name;
 }
 
-export function placeLesson({ url, site, title, menuTitle = "", names = [], group = "", order = null }) {
+export function placeLesson({ url, site, title, menuTitle = "", channel = "", names = [], group = "", order = null }) {
   const slug = slugs(url);
   const course = realName(slug.course, names) || readable(slug.course);
   const isCourse = words(group).join(" ") === words(course).join(" ");
   return {
-    courseId: slug.course ? `${site}/${slug.course}` : "",
-    course: course || site,
+    courseId: slug.course || channel ? `${site}/${slug.course || channel}` : "",
+    course: course || channel || site,
     group: (isCourse ? "" : group) || (/^\d+$/.test(slug.group) ? "" : readable(slug.group)),
     title: menuTitle || realName(slug.lesson, names) || title || readable(slug.lesson),
     order,

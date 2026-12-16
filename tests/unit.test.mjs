@@ -22,6 +22,11 @@ test("course and lesson come from the address", () => {
   assert.deepEqual(at("/watch?v=abc"), { course: "", group: "", lesson: "" });
 });
 
+test("on YouTube, the channel is the course", () => {
+  const place = placeLesson({ url: "https://www.youtube.com/watch?v=abc", site: "youtube.com", title: "Your first chord", channel: "Six Strings" });
+  assert.deepEqual([place.courseId, place.course, place.title], ["youtube.com/Six Strings", "Six Strings", "Your first chord"]);
+});
+
 test("a slug finds its real name on the page", () => {
   const names = ["Dashboard", "Garden Basics: Growing Your First Plants at Home", "1. Why leaves turn yellow", "The Quiet Season"];
   assert.equal(realName("garden-basics", names), "Garden Basics: Growing Your First Plants at Home");
@@ -99,7 +104,8 @@ test("long lessons go in parts, and invented minutes are fixed or removed", asyn
     const n = calls.length;
     return { concepts: [{ name: `C${n}`, explanation: "e", time: n === 1 ? "0:07" : "59:00" }], terms: [{ term: "API", meaning: "m" }] };
   };
-  const notes = await takeNotes({ title: "T", text: "p".repeat(25_000), cues: [{ t: 5, text: "hi" }, { t: 40, text: "bye" }], settings: {}, ask });
+  const notes = await takeNotes({ title: "T", text: "p".repeat(25_000), cues: [{ t: 5, text: "hi" }, { t: 40, text: "bye" }], program: { name: "Guitar", about: "for fun" }, settings: {}, ask });
+  assert.ok(calls.every((c) => c.includes("Part of: Guitar (for fun)")), "the AI always knows the subject");
   assert.equal(calls.length, 5); // video, page in two parts, overview, summary
   assert.deepEqual(notes.concepts.map((c) => [c.name, c.time]), [["C1", "0:05"], ["C2", ""], ["C3", ""]]);
   assert.equal(notes.terms.length, 1);

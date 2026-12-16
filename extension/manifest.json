@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Lessonbook",
   "version": "0.1.0",
-  "description": "Turns the lesson you're on into real notes: the concepts, how the teacher explained them, and new ways to tell them yourself.",
+  "description": "Turns online lessons and videos into notes you can study: summary, full explanation, transcript and content ideas, sorted by program.",
   "minimum_chrome_version": "123",
   "action": { "default_title": "Open Lessonbook" },
   "background": { "service_worker": "background.js" },

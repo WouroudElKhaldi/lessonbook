@@ -103,6 +103,7 @@ export async function readFrame() {
   return {
     url: location.href,
     title: clean(heading?.innerText) || clean(document.title),
+    channel: youtube ? clean(document.querySelector("ytd-watch-metadata ytd-channel-name a")?.innerText) : "", // YouTube has no courses
     site: location.hostname.replace(/^www\./, ""),
     menuTitle: paths.includes(here) ? label(current) : "",
     group,

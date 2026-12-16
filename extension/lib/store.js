@@ -15,8 +15,31 @@ const myVoice = () =>
 
 export async function getSettings() {
   const { settings = {} } = await db.get("settings");
-  return { key: "", groqKey: "", model: "deepseek-flash", lang: "English", speed: "1.5", spoken: "en", audible: true, ...settings, voice: settings.voice || (await myVoice()).trim() };
+  return { key: "", groqKey: "", model: "deepseek-flash", lang: "English", speed: "1.5", spoken: "en", audible: true, ...settings, programs: cleanPrograms(settings.programs), voice: settings.voice || (await myVoice()).trim() };
 }
+/** What you are following: { id, name, about, content }. `content` says if you want content ideas from it. */
+function cleanPrograms(list) {
+  const text = (v) => (typeof v === "string" ? v.trim() : "");
+  return (Array.isArray(list) ? list : []).filter((p) => text(p?.id) && text(p?.name)).map((p) => ({ id: p.id, name: text(p.name), about: text(p.about), content: p.content !== false }));
+}
+
+/** Adds a program, or changes the one with the same id. Its lessons go to your folder again, because their place may change. */
+export async function saveProgram(program) {
+  const settings = await getSettings();
+  const next = cleanPrograms([{ id: crypto.randomUUID(), ...program }])[0];
+  if (!next) throw new Error("Give the program a name.");
+  if (settings.programs.some((p) => p.id !== next.id && p.name.toLowerCase() === next.name.toLowerCase())) throw new Error("You already have a program with this name.");
+  const known = settings.programs.some((p) => p.id === next.id);
+  await saveSettings({ ...settings, programs: known ? settings.programs.map((p) => (p.id === next.id ? next : p)) : [...settings.programs, next] });
+  if (known) await saveAll((await allLessons()).filter((l) => l.program === next.id).map((l) => ({ ...l, sent: false })));
+  return next;
+}
+export async function deleteProgram(id) {
+  const settings = await getSettings();
+  if ((await allLessons()).some((l) => l.program === id)) throw new Error("This program still has lessons.");
+  await saveSettings({ ...settings, programs: settings.programs.filter((p) => p.id !== id) });
+}
+
 export const saveSettings = (settings) => db.set({ settings });
 
 /** The same lesson must give the same address, whatever minute the video was at. */
@@ -29,13 +52,14 @@ export function lessonId(address) {
 }
 
 // lessons saved by an older version don't have every part yet
-const whole = (l) => l && { cues: [], text: "", until: "", worth: "", sent: false, ...l, notes: cleanNotes(l.notes) };
+const whole = (l) => l && { program: "", cues: [], text: "", until: "", worth: "", sent: false, ...l, notes: cleanNotes(l.notes) };
 export const getLesson = async (id) => whole((await db.get(PREFIX + id))[PREFIX + id]);
-export const saveLesson = (lesson) => db.set({ [PREFIX + lesson.id]: lesson });
-/** A course has one name: renaming it on one lesson renames it on all of them. */
-export async function renameCourse(lesson, course) {
+const saveAll = (lessons) => db.set(Object.fromEntries(lessons.map((l) => [PREFIX + l.id, l])));
+export const saveLesson = (lesson) => saveAll([lesson]);
+/** A course has one name and one program: changing it on one lesson changes it on all of them. */
+export async function changeCourse(lesson, changes) {
   const same = lesson.courseId ? (await allLessons()).filter((l) => l.courseId === lesson.courseId) : [lesson];
-  await db.set(Object.fromEntries(same.map((l) => [PREFIX + l.id, { ...l, course, sent: false }])));
+  await saveAll(same.map((l) => ({ ...l, ...changes, sent: false })));
 }
 export const deleteLesson = (id) => db.remove([PREFIX + id, HEARD + id]);
 export async function allLessons() {
@@ -53,7 +77,13 @@ export const saveHeard = (id, heard) => db.set({ [HEARD + id]: heard });
 
 const cleanCues = (cues) => (Array.isArray(cues) ? cues : []).filter((c) => typeof c?.text === "string").map((c) => ({ t: Number.isFinite(c.t) ? c.t : null, text: c.text }));
 
-export const backup = async () => JSON.stringify({ app: "lessonbook", version: 1, lessons: await allLessons() }, null, 2);
+/** Every lesson, and everything heard in videos. Your keys, programs and settings stay. */
+export async function deleteAllLessons() {
+  const keys = Object.keys(await db.get(null)).filter((k) => k.startsWith(PREFIX) || k.startsWith(HEARD));
+  await db.remove(keys);
+}
+
+export const backup = async () => JSON.stringify({ app: "lessonbook", version: 1, programs: (await getSettings()).programs, lessons: await allLessons() }, null, 2);
 
 /** Adds the lessons of a backup. A lesson that's already here stays as it is, so restoring can't erase newer work. */
 export async function restore(text) {
@@ -62,6 +92,9 @@ export async function restore(text) {
     data = JSON.parse(text);
   } catch {}
   if (data?.app !== "lessonbook" || !Array.isArray(data.lessons)) throw new Error("This isn't a Lessonbook backup file.");
+  const settings = await getSettings();
+  const missing = cleanPrograms(data.programs).filter((p) => !settings.programs.some((x) => x.id === p.id));
+  if (missing.length) await saveSettings({ ...settings, programs: [...settings.programs, ...missing] });
   const here = new Set((await allLessons()).map((l) => l.id));
   let added = 0;
   for (const l of data.lessons) {
@@ -70,7 +103,7 @@ export async function restore(text) {
     if (here.has(id)) continue;
     const savedAt = Number.isNaN(Date.parse(l.savedAt)) ? new Date().toISOString() : new Date(l.savedAt).toISOString();
     const text = (v) => (typeof v === "string" ? v : "");
-    await saveLesson({ id, url: l.url, title: text(l.title) || l.url, courseId: text(l.courseId), course: text(l.course) || new URL(l.url).hostname, group: text(l.group), order: Number.isInteger(l.order) ? l.order : null, savedAt, from: text(l.from), heard: l.heard === true, until: text(l.until), worth: text(l.worth), sent: false, text: text(l.text), cues: cleanCues(l.cues), notes: cleanNotes(l.notes), myNotes: text(l.myNotes), ideas: cleanIdeas(l.ideas) });
+    await saveLesson({ id, url: l.url, title: text(l.title) || l.url, program: text(l.program), courseId: text(l.courseId), course: text(l.course) || new URL(l.url).hostname, group: text(l.group), order: Number.isInteger(l.order) ? l.order : null, savedAt, from: text(l.from), heard: l.heard === true, until: text(l.until), worth: text(l.worth), sent: false, text: text(l.text), cues: cleanCues(l.cues), notes: cleanNotes(l.notes), myNotes: text(l.myNotes), ideas: cleanIdeas(l.ideas) });
     here.add(id);
     added++;
   }

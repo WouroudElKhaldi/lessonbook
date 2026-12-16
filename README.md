@@ -1,6 +1,6 @@
 # Lessonbook
 
-A Chrome extension that turns the lesson you're watching into notes you can really use later, then helps you explain it **your** way.
+One book for everything you learn online. A Chrome extension that turns the lesson or video you're on into notes you can study, then helps you talk about it **your** way.
 
 ## What you get from one lesson
 - **A summary you read in one minute:** one sentence, a few short points, an example, and one thing to do now. It's made for people who lose focus in long texts.
@@ -10,7 +10,9 @@ A Chrome extension that turns the lesson you're watching into notes you can real
 - **The transcript:** what they say in the video, and what is written on the page.
 - **Content ideas:** first an honest answer to "is it worth posting?", then new angles in your own voice: one piece, several, or a series of short parts. Each one shows their way next to yours. It's told never to reuse the teacher's examples, and never to invent a story about you: it leaves a `[YOU: ...]` blank.
 
-Everything is sorted by **course › group › lesson**, in the platform's own order. The course and lesson come from the address, the group comes from the lesson menu on the page. You can rename all three.
+Everything is sorted by **program › course › group › lesson**, in the platform's own order. The course and lesson come from the address, the group comes from the lesson menu on the page. You can change all of them.
+
+**Programs** are the things you follow: a software accelerator, a guitar channel on YouTube, a project management course on Coursera. Lessonbook asks once per course, and remembers. The AI is told what the program is about, and you choose for each one if you want content ideas from it. On YouTube, the channel is the course.
 
 ## Install
 1. Download this repo (Code → Download ZIP) and unzip it, or clone it.
@@ -50,6 +52,7 @@ It can't see what's drawn on the screen.
 - The lesson's text goes to DeepSeek only when you press a button. Sound goes to Groq only if you add its key.
 - Lessonbook can read a page only after you click its icon there.
 - Your key is kept in the browser's extension storage, without extra encryption. It's never in a backup file.
+- **Settings → Delete all lessons** empties it. Your keys and programs stay.
 - Removing the extension deletes your notes: use **Settings → Save a backup**.
 - Finished lessons can also go to a program of your own. Lessonbook offers each one to `http://127.0.0.1:4949/lesson` (your own computer), as JSON with five Markdown files. If nothing answers, the lesson waits. See `lib/folder.js`.
 

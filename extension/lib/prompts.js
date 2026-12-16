@@ -32,8 +32,11 @@ Rules:
 - ${language(lang)} Keep code and technical names as they are.
 - ${SAFE}`;
 
-export const partMessage = ({ title, kind, text, index, total, known, heard, words }) =>
-  `Lesson: ${title}
+/** The same word means different things in a guitar course and in a programming course. */
+export const about = (program) => (program ? `Part of: ${program.name}${program.about ? ` (${program.about})` : ""}\n` : "");
+
+export const partMessage = ({ title, program, kind, text, index, total, known, heard, words }) =>
+  `${about(program)}Lesson: ${title}
 Part ${index} of ${total}, ${kind === "video" ? "what the teacher says in the video" : "what is written on the page"}.
 ${heard && kind === "video" ? `A speech tool wrote this down, so some words are wrong, mostly names and technical words. Correct them from the context, and leave out what makes no sense. The teacher may speak Lebanese Arabic with English words in it, and an English word may be written in Arabic letters (ستارت أب is start-up): understand the meaning, and write technical words in English. Names and words on the lesson's page: ${words}.\n` : ""}${known.length ? `Already noted: ${known.join(" · ")}\n` : ""}
 <lesson>
@@ -138,8 +141,8 @@ Rules:
 - No "game-changer", no "unlock", no "In today's world", no "It's not X, it's Y".
 - ${language(lang)} ${SAFE}`;
 
-export const ideasMessage = ({ title, notes, myNotes, ideas }) =>
-  `Lesson: ${title}
+export const ideasMessage = ({ title, program, notes, myNotes, ideas }) =>
+  `${about(program)}Lesson: ${title}
 
 <notes>
 ${JSON.stringify({ bigPicture: notes.bigPicture, teacher: notes.teacher, concepts: notes.concepts, worthSharing: notes.study?.content })}

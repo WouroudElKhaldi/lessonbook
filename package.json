@@ -2,7 +2,7 @@
   "name": "lessonbook",
   "version": "0.1.0",
   "private": true,
-  "description": "Chrome extension: turns a lesson into real notes, sorted by course, and helps you retell it your way.",
+  "description": "Chrome extension: turns online lessons and videos into notes you can study, sorted by program and course.",
   "license": "MIT",
   "type": "module",
   "scripts": {

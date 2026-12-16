@@ -110,8 +110,15 @@ try {
   // a lesson with captions
   await click("Lesson");
   await click("Take notes from this page");
+  // the first time, it asks which program this is
+  await panel.getByText("What are you learning here?").waitFor();
+  await panel.getByLabel("Name", { exact: true }).fill("Green Thumbs");
+  await panel.getByLabel("What you learn in it").fill("growing food at home");
+  await panel.screenshot({ path: join(shots, "program.png") });
+  await click("Continue");
   await panel.getByRole("heading", { name: "Small Steps Beat Big Plans" }).waitFor();
-  assert.equal(await panel.locator("header .quiet").first().innerText(), "Garden Basics: Growing Your First Plants › First Harvest");
+  assert.equal(await panel.locator("header .quiet").first().innerText(), "Green Thumbs › Garden Basics: Growing Your First Plants › First Harvest");
+  assert.match(asked[0], /^Part of: Green Thumbs \(growing food at home\)/);
   assert.match(asked[0], /\[0:00\] Imagine a person who buys running shoes/);
   assert.match(asked[1], /Why big plans fail/);
   assert.match(asked[1], /progress = small step/);
@@ -122,6 +129,8 @@ try {
   await panel.getByText("Saved in your folder: Lessons/Test").waitFor();
   assert.match(taken[0].origin, /^chrome-extension:/);
   assert.equal(taken[0].course, "Garden Basics: Growing Your First Plants");
+  assert.equal(taken[0].program, "Green Thumbs");
+  assert.equal(taken[0].content, true);
   assert.equal(Object.keys(taken[0].files).length, 5);
   assert.match(taken[0].files["1 transcript.md"], /Imagine a person who buys running shoes[\s\S]*Why big plans fail/);
   assert.equal(taken[0].until, "");
@@ -170,12 +179,12 @@ try {
   assert.equal(await panel.getByRole("textbox", { name: "My notes" }).inputValue(), "This is me and the gym.");
 
   // renaming the course changes every lesson in it
-  await panel.getByText("Change the course, group or title").evaluate((el) => el.click());
+  await panel.getByText("Change the program, course or title").evaluate((el) => el.click());
   await panel.getByLabel("Course", { exact: true }).evaluate((el) => {
     el.value = "Garden";
     el.dispatchEvent(new Event("change"));
   });
-  await panel.getByText("Garden › First Harvest").waitFor();
+  await panel.getByText("Green Thumbs › Garden › First Harvest").waitFor();
   await click("Courses");
   await panel.getByText("2 lessons").waitFor();
   assert.equal(await panel.locator(".course").count(), 1);
@@ -191,6 +200,35 @@ try {
   assert.equal(await panel.evaluate(async (text) => (await import("./lib/store.js")).restore(text), saved), 0);
   assert.equal(await panel.evaluate(async () => (await import("./lib/store.js")).backup()), saved);
 
+  // a second program, without content ideas: the whole course moves there
+  await click("Settings");
+  const add = panel.locator("details", { hasText: "Add a program" });
+  await add.locator("summary").evaluate((el) => el.click());
+  await add.getByLabel("Name", { exact: true }).fill("Guitar");
+  await add.getByRole("checkbox").uncheck();
+  await panel.screenshot({ path: join(shots, "programs.png") });
+  await click("Add it");
+  await panel.getByText("Saved.").waitFor();
+  await click("Lesson");
+  await panel.getByText("Change the program, course or title").evaluate((el) => el.click());
+  const sentBefore = taken.length;
+  await panel.locator("label", { hasText: "Program" }).locator("select").selectOption({ label: "Guitar" });
+  await panel.getByText("Guitar › Garden › First Harvest").waitFor();
+  await click("Courses");
+  await panel.locator(".program h2", { hasText: "Guitar" }).waitFor();
+  assert.deepEqual(await panel.locator(".program h2").allInnerTexts(), ["Guitar"]);
+  await panel.screenshot({ path: join(shots, "courses.png") });
+  await click("Lesson");
+  await click("Save in my folder");
+  await panel.getByText("Saved in your folder").waitFor();
+  assert.deepEqual(taken.slice(sentBefore).map((t) => [t.program, t.content]), [["Guitar", false], ["Guitar", false]]);
+
+  // the course is known now, so it doesn't ask again
+  const ideasBefore = asked.length;
+  await click("Take notes from this page");
+  await panel.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Saved in your folder"));
+  assert.equal(asked.slice(ideasBefore).some((a) => a.includes("What the creator wrote")), false, "no content ideas for this program");
+
   await panel.emulateMedia({ colorScheme: "dark" });
   await click("Ideas");
   await panel.getByText("Bad days count").first().waitFor();
@@ -198,6 +236,13 @@ try {
   await click("Settings");
   await panel.getByLabel("DeepSeek key").waitFor();
   await panel.screenshot({ path: join(shots, "settings-dark.png"), fullPage: true });
+
+  // start fresh: no lesson stays, the key and the programs do
+  await click("Delete all lessons");
+  await panel.getByText("Every lesson is deleted.").waitFor();
+  const left = await panel.evaluate(async () => Object.keys(await chrome.storage.local.get(null)));
+  assert.deepEqual(left, ["settings"]);
+  assert.equal(await panel.getByLabel("DeepSeek key").inputValue(), "test-key");
 
   assert.deepEqual(errors, []);
   console.log("Browser test passed. Pictures are in tests/output.");

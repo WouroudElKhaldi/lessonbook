@@ -14,6 +14,7 @@ const status = document.querySelector("#status");
 let lesson = null; // the lesson on screen
 let waiting = null; // a page that was read, but needs an answer before its notes are made
 let running = null; // AbortController while the AI works, or while Lessonbook listens
+let programs = []; // what you are following, read again every time a screen is drawn
 let listening = null; // the listening screen, while a video is being heard
 
 // ---------- small helpers ----------
@@ -31,7 +32,8 @@ function h(tag, props = {}, ...children) {
 }
 const prose = (text) => h("p", { className: "prose", dir: "auto" }, text);
 const button = (text, onclick, kind = "plain", props = {}) => h("button", { type: "button", className: kind, onclick, ...props }, text);
-const path = (l) => h("p", { className: "quiet", dir: "auto" }, [l.course, l.group].filter(Boolean).join(" › "));
+const programOf = (l) => programs.find((p) => p.id === l.program);
+const path = (l) => h("p", { className: "quiet", dir: "auto" }, [programOf(l)?.name, l.course, l.group].filter(Boolean).join(" › "));
 
 function say(text, kind = "") {
   status.textContent = text;
@@ -108,6 +110,21 @@ const start = safely(async () => {
   }
   say("Reading the page", "busy");
   const page = await readLesson();
+  // a course is only asked about once
+  const lessons = await store.allLessons();
+  const id = store.lessonId(page.url);
+  const { courseId } = placeLesson(page);
+  const known = lessons.find((l) => l.id === id) ?? lessons.find((l) => courseId && l.courseId === courseId);
+  if (settings.programs.some((p) => p.id === known?.program)) return proceed({ ...page, program: known.program });
+  const guess = lessons.find((l) => new URL(l.url).hostname === new URL(page.url).hostname)?.program;
+  waiting = { page, why: "program", guess };
+  say("");
+  await show("lesson");
+});
+
+/** The program is known: write the notes, or ask about the video first. */
+const proceed = safely(async (page) => {
+  const settings = await store.getSettings();
   const heard = await store.getHeard(store.lessonId(page.url));
   if (!page.cues.length && heard.complete && heard.spoken) return write({ ...page, cues: heard.cues, heard: true, complete: true });
   if (!page.cues.length && (page.hasVideo || page.players.length)) waiting = { page, why: "captions", heard, settings };
@@ -138,10 +155,13 @@ const write = safely(async (page) => {
   await show("lesson");
   try {
     const place = placeLesson(page);
+    const settings = await store.getSettings();
+    const program = settings.programs.find((p) => p.id === page.program);
     const notes = await takeNotes({
       ...page,
+      program,
       title: place.title,
-      settings: await store.getSettings(),
+      settings,
       signal: running.signal,
       onStep: (step) => say(`${step}. Keep this panel open.`, "busy"),
     });
@@ -153,6 +173,7 @@ const write = safely(async (page) => {
       id,
       url: page.url,
       title: before?.title || place.title,
+      program: page.program ?? "",
       course: before?.course || sameCourse?.course || place.course,
       group: before?.group || place.group,
       savedAt: new Date().toISOString(),
@@ -169,8 +190,8 @@ const write = safely(async (page) => {
     };
     await store.saveLesson(lesson);
     await show("lesson");
-    say("The notes are ready. Looking for content ideas, keep this panel open.", "busy");
-    const problem = await addIdeas(lesson, running.signal).catch((e) => e);
+    if (program?.content) say("The notes are ready. Looking for content ideas, keep this panel open.", "busy");
+    const problem = program?.content && (await addIdeas(lesson, running.signal).catch((e) => e));
     say("");
     await toFolder(); // the rest is worth keeping, even without ideas
     if (problem) throw problem;
@@ -349,6 +370,44 @@ function listeningView(options) {
   };
 }
 
+/** The fields of a program. `read` gives back what you typed. */
+function programFields(p = { name: "", about: "", content: true }) {
+  const name = h("input", { value: p.name, dir: "auto", placeholder: "Guitar from zero" });
+  const about = h("input", { value: p.about, dir: "auto", placeholder: "learning guitar, for fun" });
+  const content = h("input", { type: "checkbox", checked: p.content });
+  return {
+    element: h(
+      "div",
+      { className: "stack" },
+      h("label", {}, "Name", name),
+      h("label", {}, "What you learn in it", about),
+      h("label", { className: "check" }, content, "Find content ideas in its lessons"),
+    ),
+    read: () => ({ ...p, name: name.value, about: about.value, content: content.checked }),
+  };
+}
+
+function programQuestion({ page, guess }) {
+  const place = placeLesson(page);
+  const fresh = programFields();
+  const choice = picker([...programs.map((p) => [p.id, p.name]), ["", "A new program"]], guess || programs[0]?.id || "", { onchange: () => (fresh.element.hidden = Boolean(choice.value)) });
+  fresh.element.hidden = Boolean(choice.value);
+  const next = safely(async () => {
+    const program = choice.value || (await store.saveProgram(fresh.read())).id;
+    await proceed({ ...page, program });
+  });
+  return h(
+    "section",
+    {},
+    h("h2", {}, programs.length ? "Which program is this lesson from?" : "What are you learning here?"),
+    path(place),
+    h("p", {}, place.courseId ? "I'll remember it for this whole course." : "A program is anything you follow: an accelerator, a course, a YouTube channel."),
+    programs.length > 0 && h("label", {}, "Program", choice),
+    fresh.element,
+    button("Continue", next, "main"),
+  );
+}
+
 /** Before spending anything: what's missing, and the ways to fix it. */
 function questionView({ page, why, heard, settings }) {
   const paste = h("textarea", { "aria-label": "Transcript", placeholder: "Paste the transcript here" });
@@ -441,7 +500,8 @@ function ideaView(idea, owner) {
 }
 
 async function addIdeas(target, signal) {
-  const { ideas, worth } = await findIdeas({ lesson: target, settings: await store.getSettings(), signal });
+  const settings = await store.getSettings();
+  const { ideas, worth } = await findIdeas({ lesson: target, program: settings.programs.find((p) => p.id === target.program), settings, signal });
   await store.saveLesson(Object.assign(target, { ideas: [...ideas, ...target.ideas], worth, sent: false }));
 }
 
@@ -477,7 +537,7 @@ const fold = (title, hint, ...content) =>
 
 function lessonView() {
   if (listening) return [listening.element];
-  if (waiting) return [questionView(waiting)];
+  if (waiting) return [waiting.why === "program" ? programQuestion(waiting) : questionView(waiting)];
   const take = running ? button("Stop", () => running?.abort()) : button("Take notes from this page", start, "main");
   if (!lesson) {
     return [
@@ -497,7 +557,7 @@ function lessonView() {
   const save = (changes) => store.saveLesson(Object.assign(shownLesson, changes, { sent: false }));
   const rename = (key) => async (value) => {
     if (value || key === "group") await save({ [key]: value });
-    if (key === "course" && value) await store.renameCourse(shownLesson, value);
+    if ((key === "course" || key === "program") && value) await store.changeCourse(shownLesson, { [key]: value });
     await show();
   };
   const remove = async () => {
@@ -518,10 +578,11 @@ function lessonView() {
       h(
         "details",
         {},
-        h("summary", {}, "Change the course, group or title"),
+        h("summary", {}, "Change the program, course or title"),
         h(
           "div",
           { className: "stack" },
+          h("label", {}, "Program", picker([...(programOf(shownLesson) ? [] : [["", "None yet"]]), ...programs.map((p) => [p.id, p.name])], shownLesson.program, { onchange: safely((e) => rename("program")(e.target.value)) })),
           field("Course", shownLesson.course, rename("course")),
           field("Group", shownLesson.group, rename("group")),
           field("Lesson", shownLesson.title, rename("title")),
@@ -561,7 +622,7 @@ function lessonView() {
       part("Test me", notes.questions.length, ...notes.questions.map((q) => h("details", {}, h("summary", { dir: "auto" }, q.q), prose(q.a)))),
       part("Could interest other people", study.content.length, points(study.content.map((x) => h("span", {}, pair(x.note, x.use))))),
     ),
-    fold(
+    (programOf(shownLesson)?.content || shownLesson.ideas.length > 0) && fold(
       "Content ideas",
       shownLesson.ideas.length ? String(shownLesson.ideas.length) : "",
       shownLesson.worth && prose(shownLesson.worth),
@@ -635,12 +696,16 @@ const courseView = (c) =>
 async function coursesView() {
   const lessons = await store.allLessons();
   if (!lessons.length) {
-    return [h("section", {}, h("h1", {}, "No lessons yet"), h("p", {}, "The lessons you take notes from are sorted here by course, then by group."))];
+    return [h("section", {}, h("h1", {}, "No lessons yet"), h("p", {}, "The lessons you take notes from are sorted here by program, then by course."))];
   }
   const tree = h("div", { className: "stack" });
   const draw = (query) => {
     const found = lessons.filter((l) => JSON.stringify([l.title, l.course, l.group, l.myNotes, l.notes]).toLowerCase().includes(query));
-    tree.replaceChildren(...courseTree(found).map(courseView), ...(found.length ? [] : [h("p", {}, "Nothing found. Try another word.")]));
+    const groups = [...programs, { id: "", name: "No program yet" }].map((p) => [p, found.filter((l) => (programOf(l)?.id ?? "") === p.id)]).filter(([, list]) => list.length);
+    tree.replaceChildren(
+      ...groups.map(([p, list]) => h("section", { className: "program" }, h("div", {}, h("h2", { dir: "auto" }, p.name), p.about && h("p", { className: "quiet", dir: "auto" }, p.about)), ...courseTree(list).map(courseView))),
+      ...(found.length ? [] : [h("p", {}, "Nothing found. Try another word.")]),
+    );
   };
   draw("");
   const search = h("input", {
@@ -664,13 +729,49 @@ async function ideasView() {
   ];
 }
 
+/** One program in the settings: open it to change it. */
+function programEditor(p, count) {
+  const fields = programFields(p);
+  const save = safely(async () => {
+    await store.saveProgram(fields.read());
+    await show();
+    say("Saved.");
+    await toFolder();
+  });
+  const remove = safely(async () => {
+    await store.deleteProgram(p.id);
+    await show();
+  });
+  return h(
+    "details",
+    {},
+    h("summary", { dir: "auto" }, p ? p.name : "Add a program"),
+    h(
+      "div",
+      { className: "stack" },
+      fields.element,
+      h("div", { className: "row" }, button(p ? "Save this program" : "Add it", save, "main"), p && !count && button("Remove", remove, "plain danger")),
+      p && count > 0 && h("p", { className: "quiet" }, count === 1 ? "It has 1 lesson." : `It has ${count} lessons.`),
+    ),
+  );
+}
+
 async function settingsView() {
   const settings = await store.getSettings();
+  const lessons = await store.allLessons();
+  const wipe = async () => {
+    if (!confirm("Delete every lesson, transcript and idea from this browser? Your keys, programs and settings stay. Files in your own folder stay too.")) return;
+    await store.deleteAllLessons();
+    lesson = null;
+    waiting = null;
+    await show();
+    say("Every lesson is deleted.");
+  };
   const choose = (name, options) => h("select", { name }, options.map(([value, text]) => h("option", { value, selected: settings[name] === value }, text)));
   const save = async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target));
-    await store.saveSettings({ ...settings, ...data, key: data.key.trim(), groqKey: data.groqKey.trim() });
+    await store.saveSettings({ ...(await store.getSettings()), ...data, key: data.key.trim(), groqKey: data.groqKey.trim() });
     say("Saved.");
   };
   const restore = async (e) => {
@@ -678,6 +779,14 @@ async function settingsView() {
     say(added === 1 ? "1 lesson added." : `${added} lessons added.`);
   };
   return [
+    h(
+      "section",
+      {},
+      h("h2", {}, "My programs"),
+      h("p", {}, "Anything you follow: an accelerator, a course, a YouTube channel. Each one keeps its own lessons."),
+      settings.programs.map((p) => programEditor(p, lessons.filter((l) => l.program === p.id).length)),
+      programEditor(),
+    ),
     h(
       "form",
       { className: "stack", onsubmit: safely(save) },
@@ -711,6 +820,13 @@ async function settingsView() {
       ),
       h("label", {}, "Restore a backup", h("input", { type: "file", accept: ".json", onchange: safely(restore) })),
     ),
+    h(
+      "section",
+      {},
+      h("h2", {}, "Start fresh"),
+      h("p", {}, lessons.length === 1 ? "You have 1 lesson saved here." : `You have ${lessons.length} lessons saved here.`),
+      button("Delete all lessons", safely(wipe), "plain danger", { disabled: Boolean(running) }),
+    ),
   ];
 }
 
@@ -722,6 +838,7 @@ let shown = "lesson";
 
 async function show(name = shown) {
   shown = name;
+  programs = (await store.getSettings()).programs;
   for (const t of tabs) t.setAttribute("aria-current", t.dataset.view === name ? "page" : "false");
   const content = await VIEWS[name]();
   if (shown === name) view.replaceChildren(...content.filter(Boolean));

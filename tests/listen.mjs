@@ -66,12 +66,14 @@ try {
   panel = await context.newPage();
   panel.on("console", (m) => m.type() === "error" && console.error("panel:", m.text()));
   await panel.goto(`chrome-extension://${id}/panel.html`);
-  await panel.evaluate(async () => (await import("./lib/store.js")).saveSettings({ key: "test-key", spoken: "en" }));
+  await panel.evaluate(async () => (await import("./lib/store.js")).saveSettings({ key: "test-key", spoken: "en", programs: [{ id: "p", name: "Test", about: "", content: true }] }));
   console.log("Several processor cores available:", await panel.evaluate(() => crossOriginIsolated));
   const click = (name) => panel.getByRole("button", { name, exact: true }).first().evaluate((el) => el.click());
   await page.bringToFront();
 
   await click("Take notes from this page");
+  await panel.getByText("Which program is this lesson from?").waitFor();
+  await click("Continue");
   await panel.getByText("This video has no captions").waitFor();
   await panel.getByLabel("They speak").evaluate((el, value) => {
     el.value = value;

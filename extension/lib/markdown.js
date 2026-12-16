@@ -67,7 +67,7 @@ export function lessonFiles({ title, url, course, group, savedAt, notes, myNotes
       section("Could interest other people", bullets(study.content.map((x) => `**${x.note}** ${x.use}`))),
       section("What I wrote", myNotes),
     ),
-    "5 content ideas.md": page(top("content ideas"), section("Is it worth posting?", worth), section("Ideas", ideas.map(ideaMarkdown).join("\n\n"))),
+    "5 content ideas.md": page(top("content ideas"), section("Is it worth posting?", worth), section("Ideas", ideas.map(ideaMarkdown).join("\n\n")), !worth && !ideas.length && "No content ideas for this lesson."),
   };
 }
 
