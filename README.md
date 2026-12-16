@@ -2,6 +2,15 @@
 
 One book for everything you learn online. A Chrome extension that turns the lesson or video you're on into notes you can study, then helps you talk about it **your** way.
 
+## Screenshots
+
+Made with sample lessons.
+
+<p align="center">
+  <img src="docs/screenshots/lesson-laptop.webp" width="74%" alt="One lesson in the book on a laptop" />
+  <img src="docs/screenshots/lesson-phone.webp" width="22%" alt="One lesson in the book on a phone" />
+</p>
+
 ## What you get from one lesson
 - **A summary you read in one minute:** one sentence, a few short points, an example, and one thing to do now. It's made for people who lose focus in long texts.
 - **Every concept in full:** what it is, how it works, an example, and why it matters.
