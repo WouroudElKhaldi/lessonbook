@@ -1,7 +1,7 @@
-// The slow test: a real video without captions, really played at x2 and really understood by the speech model.
+// The slow test: a real video without captions, really played at x1.5 and really understood by the speech model.
 // It downloads about 80 MB the first time, so it isn't part of CI.
 // The Arabic way goes through a fake Groq: it checks that the sound arrives, not how well it's understood.
-// SPOKEN=ar SPEED=1.5 tests the large model (570 MB). Without them: English at x2.
+// SPOKEN=ar SPEED=1.5 tests the large model (570 MB). Without them: English at x1.5. The video must be longer than 45 seconds.
 // node tests/listen.mjs path/to/speech.webm "a few words" "that are said in it"
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -66,6 +66,7 @@ try {
   panel = await context.newPage();
   panel.on("console", (m) => m.type() === "error" && console.error("panel:", m.text()));
   await panel.goto(`chrome-extension://${id}/panel.html`);
+  await panel.evaluate(async () => (await import("./lib/store.js")).deleteAllLessons()); // the test browser remembers the last run
   await panel.evaluate(async () => (await import("./lib/store.js")).saveSettings({ key: "test-key", spoken: "en", programs: [{ id: "p", name: "Test", about: "", content: true }] }));
   console.log("Several processor cores available:", await panel.evaluate(() => crossOriginIsolated));
   const click = (name) => panel.getByRole("button", { name, exact: true }).first().evaluate((el) => el.click());
@@ -79,7 +80,7 @@ try {
     el.value = value;
     el.dispatchEvent(new Event("change"));
   }, process.env.SPOKEN || "en");
-  await panel.getByLabel("Video speed").evaluate((el, value) => (el.value = value), process.env.SPEED || "2");
+  await panel.getByLabel("Video speed").evaluate((el, value) => (el.value = value), process.env.SPEED || "1.5");
   await panel.screenshot({ path: join(out, "listen-question.png"), fullPage: true });
   const started = Date.now();
   await click("Listen to the video");
