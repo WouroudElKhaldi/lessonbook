@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { bookServer, openShelf } from "../book/server.mjs";
 import { askJson } from "../extension/lib/ai.js";
 import { groqEngine, pageWords, realSpeech } from "../extension/lib/engines.js";
 import { lessonFiles, lessonMarkdown } from "../extension/lib/markdown.js";
@@ -238,4 +243,41 @@ test("a lesson with nothing to post is an answer, an empty reply is not", async 
   const found = (answer) => findIdeas({ lesson, settings: {}, ask: async () => answer });
   assert.deepEqual(await found({ worth: "none", reason: "Too specific.", ideas: [] }), { ideas: [], worth: "Too specific." });
   await assert.rejects(found({}), /No ideas came back/);
+});
+
+test("the book keeps lessons, what you've read, and what you removed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "book-"));
+  const lesson = { id: "https://site.dev/a", url: "https://site.dev/a", title: "A", program: { id: "p", name: "Guitar" }, notes: {}, secret: "no" };
+  const shelf = openShelf(dir);
+  shelf.put({ version: "1", lesson });
+  shelf.read({ id: lesson.id, read: true });
+  shelf.put({ version: "2", lesson: { ...lesson, title: "B" } });
+  writeFileSync(join(dir, "broken.json"), "{");
+  const again = openShelf(dir); // closed and opened
+  assert.deepEqual(again.lessons().map((l) => [l.title, l.read, l.course, l.program.name, l.secret]), [["B", true, "site.dev", "Guitar", undefined]]);
+  again.remove({ id: lesson.id });
+  assert.deepEqual(openShelf(dir).lessons(), []);
+  assert.deepEqual(openShelf(dir).have(), { [lesson.id]: "2" }); // so the extension doesn't send it again
+  for (const url of ["javascript:alert(1)", "https://", "", undefined]) assert.throws(() => again.put({ version: "1", lesson: { ...lesson, url } }), /isn't a lesson/);
+  rmSync(dir, { recursive: true });
+});
+
+test("the book answers only itself and the extension, and gives only its own files", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "book-"));
+  const server = bookServer(openShelf(dir)).listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const ask = (path, headers = {}) =>
+    new Promise((ok, no) => {
+      request({ port: server.address().port, host: "127.0.0.1", path, headers: { host: "127.0.0.1:4950", ...headers } }, (res) => ok(res.resume().statusCode))
+        .on("error", no)
+        .end();
+    });
+  for (const path of ["/", "/lessons", "/extension/lib/dom.js", "/book/book.js"]) assert.equal(await ask(path), 200, path);
+  assert.equal(await ask("/lessons", { origin: "chrome-extension://ofiipehganfnfiiaifmgkbidaokamjgl" }), 200);
+  assert.equal(await ask("/lessons", { origin: "https://site.dev" }), 403);
+  assert.equal(await ask("/lessons", { origin: "chrome-extension://another" }), 403);
+  assert.equal(await ask("/lessons", { host: "site.dev" }), 403);
+  for (const path of ["/extension/my-voice.txt", "/my-lessons/a.json", "/package.json", "/book/../package.json", "/extension/lib/..%2f..%2fpackage.json", "/.git/config"]) assert.equal(await ask(path), 404, path);
+  server.close();
+  rmSync(dir, { recursive: true });
 });

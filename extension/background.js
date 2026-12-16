@@ -1,5 +1,6 @@
 // The panel is opened by hand, not with openPanelOnActionClick: handling the click ourselves is what gives
 // Lessonbook access to the page you clicked on (activeTab), and to no other page.
+import { BOOK, fillBook } from "./lib/book.js";
 import { controlVideo } from "./lib/listen.js";
 
 chrome.action.onClicked.addListener((tab) => chrome.sidePanel.open({ windowId: tab.windowId }));
@@ -48,4 +49,14 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
       (e) => reply({ ok: false, message: e.message }),
     );
   return true; // the answer comes later
+});
+
+// Your book asks for new lessons when you open it, so the panel doesn't have to be open.
+chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
+  if (sender.origin !== BOOK || message !== "fill the book") return;
+  fillBook().then(
+    (count) => reply({ count }),
+    (e) => reply({ problem: e.message }),
+  );
+  return true;
 });

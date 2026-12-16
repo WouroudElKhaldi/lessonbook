@@ -12,8 +12,6 @@ One book for everything you learn online. A Chrome extension that turns the less
 
 Everything is sorted by **program › course › group › lesson**, in the platform's own order. The course and lesson come from the address, the group comes from the lesson menu on the page. You can change all of them.
 
-**Read it on a big page** opens all your lessons in a normal tab, with a list on the side and a search. It works without internet.
-
 **Programs** are the things you follow: a software accelerator, a guitar channel on YouTube, a project management course on Coursera. Lessonbook asks once per course, and remembers. The AI is told what the program is about, and you choose for each one if you want content ideas from it. On YouTube, the channel is the course.
 
 ## Install
@@ -51,8 +49,15 @@ It can't see what's drawn on the screen.
 - What it hears is saved as it goes. If the lesson's tab is closed halfway, you can continue from there.
 - If it has to stop early, it tells you where and why, and offers to continue. It never writes half a lesson in silence.
 
+## Your book
+Everything you learn, on one shelf: each program, its courses, and their lessons in order, to read like a book. It's a small website on your own computer, so it needs [Node](https://nodejs.org) 24, but no internet.
+
+Double-click `OPEN-MY-BOOK.cmd`, or run `npm run book`. It opens at `http://127.0.0.1:4950`. New lessons come in by themselves, also the ones you made while it was closed. You can search in everything, go from one lesson to the next, and mark what you've read.
+
+The lessons are saved in `my-lessons`, which Git ignores. They stay there even if you remove the extension.
+
 ## Your data
-- Notes stay in your browser. There is no account, no server and no tracking.
+- Notes stay in your browser, and in your book if you use it. There is no account, no online server and no tracking.
 - The lesson's text goes to DeepSeek only when you press a button. Sound goes to Groq only if you add its key.
 - Lessonbook can read a page only after you click its icon there.
 - Your key is kept in the browser's extension storage, without extra encryption. It's never in a backup file.
@@ -74,6 +79,7 @@ Keep the notes for yourself: lessons belong to the people who made them.
 | `lib/listen.js`, `lib/sound.js`, `lib/engines.js`, `lib/listen-worker.js` | Follows the video, cuts the sound in quiet moments, turns it into text |
 | `lib/notes.js`, `lib/prompts.js` | Detailed notes part by part, then one last question to tie them together |
 | `lib/markdown.js`, `lib/folder.js` | The five files of a lesson, and sending them to your own program |
+| `lib/book.js`, `book/` | Puts every lesson in your book, and the website that shows it |
 | `lib/store.js` | Saving, backup and restore |
 
 Two details I like:

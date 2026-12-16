@@ -6,11 +6,12 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "book": "node book/server.mjs --open",
     "test": "node --test tests/unit.test.mjs",
     "test:browser": "node tests/browser.mjs",
     "test:listen": "node tests/listen.mjs",
     "vendor": "node tools/vendor.mjs",
-    "lint": "biome lint --error-on-warnings extension tests/unit.test.mjs tests/browser.mjs tests/listen.mjs tools"
+    "lint": "biome lint --error-on-warnings extension book tests/unit.test.mjs tests/browser.mjs tests/listen.mjs tools"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.15",

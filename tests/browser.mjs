@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { bookServer, openShelf } from "../book/server.mjs";
 
 const root = join(import.meta.dirname, "..");
 const shots = join(root, "tests/output");
@@ -54,6 +55,10 @@ const folder = createServer(async (req, res) => {
   res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ folder: "Lessons/Test" }));
 });
 await new Promise((ok, no) => folder.once("listening", ok).once("error", () => no(new Error("Port 4949 is busy: close Lesson Flow first."))).listen(4949, "127.0.0.1"));
+
+// the real book, with an empty shelf. It's closed until the test opens it
+const shelf = openShelf(join(work, "my-lessons"));
+const book = bookServer(shelf);
 
 const asked = [];
 function deepSeek(body) {
@@ -280,30 +285,56 @@ try {
   await panel.getByLabel("DeepSeek key").waitFor();
   await panel.screenshot({ path: join(shots, "settings-dark.png"), fullPage: true });
 
-  // the big page, in its own tab
-  const [big] = await Promise.all([
-    context.waitForEvent("page"),
-    (async () => {
-      await click("Courses");
-      await panel.locator(".program").first().waitFor();
-      await click("Open all my lessons on a big page");
-    })(),
-  ]);
+  // the book: closed first, then it takes every lesson that was made while it was closed
+  await click("Courses");
+  await panel.locator(".program").first().waitFor();
+  await click("Open my book");
+  await panel.getByText("Your book is closed.").waitFor();
+  assert.equal(shelf.lessons().length, 0);
+  await new Promise((ok, no) => book.once("listening", ok).once("error", () => no(new Error("Port 4950 is busy: close your book first."))).listen(4950, "127.0.0.1"));
+  const big = await context.newPage();
   big.on("pageerror", (e) => errors.push(e.message));
+  big.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  big.on("dialog", (d) => d.accept());
   await big.setViewportSize({ width: 1280, height: 860 });
-  await big.locator("aside a", { hasText: "Small Steps Beat Big Plans" }).click();
+  await big.goto("http://127.0.0.1:4950/"); // the page itself asks the extension, the panel isn't needed
+  await big.locator(".cover").waitFor();
+  assert.equal(shelf.lessons().length, 2);
+  assert.equal(await big.locator("#note").isVisible(), false);
+  await big.screenshot({ path: join(shots, "book-shelf.png") });
+  await big.locator(".cover").click();
+  assert.deepEqual(await big.locator(".chapter h2").allInnerTexts(), ["Foundations", "First Harvest"]);
+  await big.screenshot({ path: join(shots, "book-course.png") });
+  await big.locator(".line", { hasText: "Small Steps Beat Big Plans" }).click();
   await big.getByRole("heading", { name: "Small Steps Beat Big Plans" }).waitFor();
-  await big.screenshot({ path: join(shots, "page-summary.png") });
-  for (const name of ["Notes", "Content ideas", "Transcript", "Explanation"]) await big.getByRole("button", { name, exact: true }).click();
+  await big.screenshot({ path: join(shots, "book-lesson.png"), fullPage: true });
+  for (const name of ["Content ideas", "Transcript", "Notes"]) await big.getByRole("button", { name, exact: true }).click();
+  await big.getByText("This is me and the gym.").waitFor();
+  await big.getByRole("button", { name: "Explanation", exact: true }).click();
   await big.getByRole("button", { name: "Open all" }).click();
-  assert.equal(await big.locator("main img").count(), 0, "text from the AI must stay text");
   await big.getByText("Doing a little every day beats doing a lot once.").waitFor();
-  await big.screenshot({ path: join(shots, "page-explanation.png") });
+  assert.equal(await big.locator("main img").count(), 0, "text from the AI must stay text");
+  await big.getByRole("button", { name: "I've read it" }).click();
+  await big.getByRole("button", { name: "Read. Mark as not read" }).waitFor();
+  await big.locator(".turn a").click();
+  await big.getByRole("heading", { name: "Rest day" }).waitFor();
   await big.getByRole("searchbox").fill("running shoes");
-  assert.equal(await big.locator("aside a").count(), 1, "search reads the transcripts too");
+  await big.getByText("1 lesson found").waitFor(); // it looks in the transcripts too
   await big.setViewportSize({ width: 390, height: 800 });
+  await big.locator(".line").click();
+  await big.getByRole("heading", { name: "Small Steps Beat Big Plans" }).waitFor();
   assert.equal(await big.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await big.screenshot({ path: join(shots, "book-phone.png") });
+  // a removed lesson doesn't come back by itself
+  await big.getByRole("button", { name: "Remove" }).click();
+  await until("the lesson is gone", () => shelf.lessons().length === 1);
+  await big.locator(".line", { hasText: "Rest day" }).waitFor();
+  assert.equal(await panel.evaluate(async () => (await import("./lib/book.js")).fillBook()), 0);
+  assert.equal(shelf.lessons().length, 1);
   await big.close();
+  const [fromPanel] = await Promise.all([context.waitForEvent("page"), click("Open my book")]);
+  await fromPanel.locator(".cover").waitFor();
+  await fromPanel.close();
   await click("Settings");
   await panel.getByLabel("DeepSeek key").waitFor();
 
@@ -324,6 +355,8 @@ try {
   await context.close();
   server.close();
   folder.close();
+  book.close();
+  book.closeAllConnections();
   rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 process.exit(failed ? 1 : 0);

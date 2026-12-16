@@ -1,0 +1,38 @@
+// Puts every lesson in your book: the small website in ../../book, on your own computer. Nothing leaves the computer.
+import * as store from "./store.js";
+
+export const BOOK = "http://127.0.0.1:4950";
+
+/** What the book has, as { lesson id: version }. Null when the book is closed. */
+export const bookHas = () =>
+  fetch(`${BOOK}/have`, { signal: AbortSignal.timeout(5_000) })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+
+async function versionOf(text) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Sends what is new or changed. Returns how many lessons, or null when the book is closed: they go the next time it opens. */
+export async function fillBook() {
+  const has = await bookHas();
+  if (!has) return null;
+  const { programs } = await store.getSettings();
+  let count = 0;
+  for (const { sent, ...lesson } of await store.allLessons()) {
+    const { id = "", name = "", about = "" } = programs.find((p) => p.id === lesson.program) ?? {};
+    const full = { ...lesson, program: { id, name, about } };
+    const version = await versionOf(JSON.stringify(full));
+    if (has[lesson.id] === version) continue;
+    const res = await fetch(`${BOOK}/lessons`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version, lesson: full }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) throw new Error(`Your book didn't take "${lesson.title}". ${(await res.json().catch(() => ({}))).error ?? ""}`);
+    count++;
+  }
+  return count;
+}

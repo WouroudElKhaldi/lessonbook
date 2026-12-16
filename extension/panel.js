@@ -1,4 +1,5 @@
 import { call } from "./lib/background-call.js";
+import { BOOK, bookHas, fillBook } from "./lib/book.js";
 import { h } from "./lib/dom.js";
 import { usesGroq } from "./lib/engines.js";
 import { sendLessons } from "./lib/folder.js";
@@ -22,8 +23,6 @@ let reading = false; // you opened another lesson while it works
 const prose = (text) => h("p", { className: "prose", dir: "auto" }, text);
 const button = (text, onclick, kind = "plain", props = {}) => h("button", { type: "button", className: kind, onclick, ...props }, text);
 const programOf = (l) => programs.find((p) => p.id === l.program);
-/** The big page, in a normal tab. */
-const openPage = (id = "") => chrome.tabs.create({ url: chrome.runtime.getURL(`library.html#${encodeURIComponent(id)}`) });
 const path = (l) => h("p", { className: "quiet", dir: "auto" }, [programOf(l)?.name, l.course, l.group].filter(Boolean).join(" › "));
 
 function say(text, kind = "") {
@@ -44,6 +43,14 @@ const safely =
       say(e.message || "Something went wrong.", "bad");
     }
   };
+
+/** Your book is a website on this computer (../book), so it has to be open. */
+const openBook = (page = "") =>
+  safely(async () => {
+    if (!(await bookHas())) throw new Error("Your book is closed. Double-click OPEN-MY-BOOK in the lessonbook folder, then try again.");
+    await fillBook();
+    await chrome.tabs.create({ url: `${BOOK}/${page}` });
+  });
 
 const copy = (text) =>
   safely(async () => {
@@ -127,6 +134,7 @@ const proceed = safely(async (page) => {
 
 /** Gives the finished lessons to the folder on this computer. Silent when no program is there to take them. */
 const toFolder = safely(async (asked = false) => {
+  await fillBook();
   const folder = await sendLessons();
   if (folder) say(`Saved in your folder: ${folder}`);
   else if (asked) say(folder === null ? "Nothing on this computer is taking lessons right now. Start Lesson Flow, then try again. Or use Download." : "Your folder already has the newest version.", folder === null ? "bad" : "");
@@ -491,7 +499,7 @@ function lessonView() {
       path(shownLesson),
       h("h1", { className: "selected", dir: "auto" }, shownLesson.title, h("i"), h("i"), h("i"), h("i")),
       h("p", { className: "quiet" }, `Made from ${shownLesson.from}. `, h("a", { href: shownLesson.url, target: "_blank", rel: "noreferrer" }, "Open the lesson")),
-      button("Read it on a big page", () => openPage(shownLesson.id)),
+      button("Read it in my book", openBook(`#lesson/${encodeURIComponent(shownLesson.id)}`)),
       h(
         "details",
         {},
@@ -632,7 +640,7 @@ async function coursesView() {
     "aria-label": "Search in all your notes",
     oninput: (e) => draw(e.target.value.trim().toLowerCase()),
   });
-  return [button("Open all my lessons on a big page", () => openPage(), "main"), search, tree];
+  return [button("Open my book", openBook(), "main"), search, tree];
 }
 
 async function ideasView() {
@@ -678,7 +686,7 @@ async function settingsView() {
   const settings = await store.getSettings();
   const lessons = await store.allLessons();
   const wipe = async () => {
-    if (!confirm("Delete every lesson, transcript and idea from this browser? Your keys, programs and settings stay. Files in your own folder stay too.")) return;
+    if (!confirm("Delete every lesson, transcript and idea from this browser? Your keys, programs and settings stay. Your book and the files in your own folder stay too.")) return;
     await store.deleteAllLessons();
     lesson = null;
     waiting = null;

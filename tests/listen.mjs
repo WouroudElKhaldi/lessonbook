@@ -58,6 +58,7 @@ const here = `http://localhost:${server.address().port}`;
 change("lib/ai.js", "https://api.deepseek.com/chat/completions", `${here}/deepseek`);
 change("lib/engines.js", "https://api.groq.com/openai/v1/audio/transcriptions", `${here}/groq`);
 if (process.env.MODELS) change("lib/listen-worker.js", "env.allowLocalModels = false;", `env.allowLocalModels = false; env.remoteHost = "${here}/models/";`);
+change("lib/book.js", "http://127.0.0.1:4950", "http://127.0.0.1:1");
 change("lib/folder.js", "http://127.0.0.1:4949/lesson", "http://127.0.0.1:1/lesson"); // test lessons stay out of your real folder
 
 // Chrome lets an extension listen to a tab after you click its icon. A test can't, so Chrome is told to trust this one.

@@ -1,6 +1,7 @@
 // The long jobs: listening to a video, writing its notes, finding more ideas. They run in worker.html, not in the panel.
 // Each one returns what to tell you at the end.
 import { call } from "./background-call.js";
+import { fillBook } from "./book.js";
 import { arabicHint, groqEngine, localEngine, pageWords, usesGroq } from "./engines.js";
 import { sendLessons } from "./folder.js";
 import { listen } from "./listen.js";
@@ -18,8 +19,10 @@ function reachedOnly({ cues, duration, heard, complete }) {
 }
 
 async function toFolder() {
+  const inBook = await fillBook();
   const folder = await sendLessons();
-  return folder ? `Saved in your folder: ${folder}` : "Your notes are ready.";
+  if (folder) return `Saved in your folder: ${folder}`;
+  return inBook ? "Your notes are ready, and they're in your book." : "Your notes are ready.";
 }
 
 /** You may have written in "What I think" while this was running, so the ideas go into the newest version. */
