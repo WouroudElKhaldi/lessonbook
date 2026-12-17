@@ -9,7 +9,7 @@ import { inMyOrder } from "../book/sort.js";
 import { askJson } from "../extension/lib/ai.js";
 import { groqEngine, pageWords, realSpeech } from "../extension/lib/engines.js";
 import { lessonFiles, lessonMarkdown } from "../extension/lib/markdown.js";
-import { cleanIdeas, cleanNotes, findIdeas, mergeConcepts, takeNotes } from "../extension/lib/notes.js";
+import { cleanIdeas, cleanNotes, findIdeas, mergeConcepts, repairCues, takeNotes } from "../extension/lib/notes.js";
 import { courseTree, placeLesson, realName, slugs, tidyCourse } from "../extension/lib/place.js";
 import { mergeCues, quietPoint, RATE, Recorder, sentences, unloop, videoTime } from "../extension/lib/sound.js";
 import { clock, isPartial, parseClock, parseTranscript, splitText, transcriptText } from "../extension/lib/transcript.js";
@@ -140,6 +140,20 @@ test("long lessons go in parts, and invented minutes are fixed or removed", asyn
   assert.equal(notes.bigPicture, "All of it");
   assert.equal(notes.summary.oneLine, "Short");
   assert.deepEqual(notes.study.important, [{ note: "N", why: "W" }]);
+});
+
+test("misheard lines are corrected in place, and never lost by a bad answer", async () => {
+  const cues = Array.from({ length: 62 }, (_, i) => ({ t: i, text: `سطر ${i}` }));
+  cues[1] = { t: 1, text: cues[0].text }; // a repetition
+  const ask = async ({ user }) => {
+    if (user.includes("this is the start")) return { lines: { 0: "n8n", 1: "", 2: "x".repeat(500) } };
+    throw new Error("busy");
+  };
+  const { cues: fixed, problem } = await repairCues({ title: "T", text: "", cues, settings: {}, ask });
+  assert.deepEqual(fixed[0], { t: 0, text: "n8n" });
+  assert.deepEqual(fixed[1], { t: 3, text: "سطر 3" }); // 1 repeated, 2 was invented, 3 came back too long
+  assert.equal(fixed.length, 60);
+  assert.equal(problem.message, "busy");
 });
 
 test("DeepSeek: tries again after an empty answer, not after a bad key", async () => {

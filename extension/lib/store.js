@@ -123,7 +123,7 @@ export async function restore(text) {
     if (here.has(id)) continue;
     const savedAt = Number.isNaN(Date.parse(l.savedAt)) ? new Date().toISOString() : new Date(l.savedAt).toISOString();
     const text = (v) => (typeof v === "string" ? v : "");
-    await saveLesson({ id, url: l.url, title: text(l.title) || l.url, program: text(l.program), courseId: text(l.courseId), course: text(l.course) || new URL(l.url).hostname, group: text(l.group), order: Number.isInteger(l.order) ? l.order : null, savedAt, from: text(l.from), heard: l.heard === true, until: text(l.until), worth: text(l.worth), sent: false, text: text(l.text), cues: cleanCues(l.cues), notes: cleanNotes(l.notes), myNotes: text(l.myNotes), ideas: cleanIdeas(l.ideas) });
+    await saveLesson({ id, url: l.url, title: text(l.title) || l.url, program: text(l.program), courseId: text(l.courseId), course: text(l.course) || new URL(l.url).hostname, group: text(l.group), order: Number.isInteger(l.order) ? l.order : null, savedAt, from: text(l.from), heard: l.heard === true, repaired: l.repaired === true, until: text(l.until), worth: text(l.worth), sent: false, text: text(l.text), cues: cleanCues(l.cues), notes: cleanNotes(l.notes), myNotes: text(l.myNotes), ideas: cleanIdeas(l.ideas) });
     here.add(id);
     added++;
   }

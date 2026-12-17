@@ -11,7 +11,8 @@ Answer in JSON, in exactly this shape:
       "time": "4:10",
       "explanation": "the concept itself",
       "why": "why it matters, when you need it",
-      "taught": "how the teacher explained it"
+      "taught": "how the teacher explained it",
+      "unsure": "what you had to guess"
     }
   ],
   "terms": [{ "term": "word", "meaning": "simple meaning" }],
@@ -21,6 +22,7 @@ Answer in JSON, in exactly this shape:
 explanation: 120 to 250 words, in 2 or 3 short paragraphs separated by a blank line. What it is, how it works step by step, and a concrete case. This is the heart of the notes: teach it, don't announce it. Never write "the lesson explains that...".
 why: 1 to 3 sentences.
 taught: 50 to 120 words about the teaching, not the idea. What they started with, which example, comparison, story, drawing or demo they used, in what order, in what tone, and what made it clear or left it confusing. If this part is written text and not a person talking, describe how the page presents it.
+unsure: only when a speech tool wrote the text down. Say in one or two short sentences which names, numbers or steps of this entry you had to guess, and what the text really says ("The tool is written 'OpenCloof', so its name is a guess"). Use null when the text is clear.
 time: copy the [time] of the line where the idea starts. Use null when the text has no times.
 
 Rules:
@@ -32,13 +34,41 @@ Rules:
 - ${language(lang)} Keep code and technical names as they are.
 - ${SAFE}`;
 
+export const repairPrompt = `A speech tool wrote down what a teacher says in a lesson, and misheard many words. You correct its lines.
+
+The teacher speaks Lebanese Arabic with English technical words. The tool often writes an English word in Arabic letters (ستارت أب is start-up, أنيت أن is n8n), writes a word that only sounds alike, or turns the dialect into formal Arabic that means nothing.
+
+Answer in JSON, with the corrected text of every line under its own number: { "lines": { "0": "text", "1": "text" } }
+
+Rules:
+- Write what the teacher said, in the same language: Lebanese stays Lebanese, in Arabic letters. Write English words in English letters. Never translate, summarise, explain or improve the style.
+- Correct a word only when its sound and the context both point to the same word. Use the lesson's page for names and technical words.
+- When you can't tell what was said, write [unclear] in place of those words. A gap is better than a wrong guess.
+- A line the tool invented in silence (the same strange sentence again and again, "thanks for watching") becomes "".
+- A line that is already right stays as it is. Never move words from one line to another.
+- ${SAFE}`;
+
+export const repairMessage = ({ title, program, text, words, before, lines }) =>
+  `${about(program)}Lesson: ${title}
+Names and words on the page: ${words}
+
+<page>
+${text.slice(0, 5000)}
+</page>
+
+Just before: ${before || "(this is the start)"}
+
+<lines>
+${JSON.stringify(Object.fromEntries(lines.map((l, i) => [i, l])))}
+</lines>`;
+
 /** The same word means different things in a guitar course and in a programming course. */
 export const about = (program) => (program ? `Part of: ${program.name}${program.about ? ` (${program.about})` : ""}\n` : "");
 
 export const partMessage = ({ title, program, kind, text, index, total, titles, heard, words }) =>
   `${about(program)}Lesson: ${title}
 Part ${index} of ${total}, ${kind === "video" ? "what the teacher says in the video" : "what is written on the page"}.
-${heard && kind === "video" ? `A speech tool wrote this down, so some words are wrong, mostly names and technical words. Correct them from the context, and leave out what makes no sense. The teacher may speak Lebanese Arabic with English words in it, and an English word may be written in Arabic letters (ستارت أب is start-up): understand the meaning, and write technical words in English. Names and words on the lesson's page: ${words}.\n` : ""}${titles.length ? `Titles on the page: ${titles.join(" · ")}\n` : ""}
+${heard && kind === "video" ? `A speech tool wrote this down, so some words are wrong, mostly names and technical words. Correct them from the context, and leave out what makes no sense. Never replace a strange word by a name you know just because it looks alike: keep it out, or say it in "unsure". [unclear] means nobody could understand these words: never fill them in. The teacher may speak Lebanese Arabic with English words in it, and an English word may be written in Arabic letters (ستارت أب is start-up): understand the meaning, and write technical words in English. Names and words on the lesson's page: ${words}.\n` : ""}${titles.length ? `Titles on the page: ${titles.join(" · ")}\n` : ""}
 <lesson>
 ${text}
 </lesson>`;

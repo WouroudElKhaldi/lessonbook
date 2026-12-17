@@ -5,7 +5,7 @@ import { fillBook } from "./book.js";
 import { arabicHint, groqEngine, localEngine, pageWords, usesGroq } from "./engines.js";
 import { sendLessons } from "./folder.js";
 import { listen } from "./listen.js";
-import { findIdeas, takeNotes } from "./notes.js";
+import { findIdeas, needsRepair, repairCues, takeNotes } from "./notes.js";
 import { placeLesson } from "./place.js";
 import { mergeCues } from "./sound.js";
 import * as store from "./store.js";
@@ -39,8 +39,14 @@ export async function write({ page, signal, on }) {
   const id = store.lessonId(page.url);
   const before = await store.getLesson(id);
   let ideas = null;
+  const until = reachedOnly(page);
+  const mistaken = Boolean(page.heard) && needsRepair(page.cues);
+  const repaired = mistaken ? await repairCues({ ...page, title: place.title, program, settings, signal, onStep: (note) => on.state({ step: "writing", note }) }) : { cues: page.cues };
+  if (repaired.problem) throw repaired.problem;
+  const { cues } = repaired;
   const notes = await takeNotes({
     ...page,
+    cues,
     program,
     title: place.title,
     settings,
@@ -65,8 +71,9 @@ export async function write({ page, signal, on }) {
     from: [page.cues.length && "the video's words", page.text && "the page's text"].filter(Boolean).join(" and "),
     notes,
     heard: Boolean(page.heard),
-    until: reachedOnly(page),
-    cues: page.cues,
+    until,
+    cues,
+    repaired: mistaken,
     text: page.text,
     myNotes: newest?.myNotes ?? "", // taking notes again never erases what you wrote
     ideas: newest?.ideas ?? [],
@@ -82,6 +89,24 @@ export async function write({ page, signal, on }) {
   const done = await toFolder(); // the rest is worth keeping, even without ideas
   if (found?.problem) throw found.problem;
   return done;
+}
+
+/** Corrects the transcript of lessons you already have, and writes their notes again from it. What you wrote and your ideas stay. */
+export async function repair({ ids, signal, on }) {
+  const settings = await store.getSettings();
+  for (const [n, id] of ids.entries()) {
+    const lesson = await store.getLesson(id);
+    if (!lesson) continue;
+    const program = settings.programs.find((p) => p.id === lesson.program);
+    const onStep = (note) => on.state({ note: ids.length > 1 ? `Lesson ${n + 1} of ${ids.length}. ${note}` : note });
+    const { cues, problem } = await repairCues({ ...lesson, program, settings, signal, onStep });
+    if (problem) throw problem;
+    const notes = await takeNotes({ ...lesson, program, cues, settings, signal, onStep });
+    const now = await store.getLesson(id);
+    if (now) await store.saveLesson({ ...now, cues, notes, repaired: true, sent: false });
+    on.saved(id);
+  }
+  return toFolder();
 }
 
 export async function moreIdeas({ id, signal, on }) {

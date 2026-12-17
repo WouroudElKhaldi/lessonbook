@@ -1,6 +1,6 @@
 import { askJson } from "./ai.js";
 import { pageTitles, pageWords } from "./engines.js";
-import { about, ideasMessage, ideasPrompt, overviewPrompt, partMessage, partPrompt, studyPrompt } from "./prompts.js";
+import { about, ideasMessage, ideasPrompt, overviewPrompt, partMessage, partPrompt, repairMessage, repairPrompt, studyPrompt } from "./prompts.js";
 import { clock, parseClock, splitText, transcriptText } from "./transcript.js";
 
 // What comes back from an AI (or from a backup file) can have any shape, so everything passes through here.
@@ -14,7 +14,7 @@ const shape = (v, fields, needed) =>
 export const cleanNotes = (n) => ({
   bigPicture: str(n?.bigPicture),
   teacher: str(n?.teacher),
-  concepts: shape(n?.concepts, ["name", "time", "explanation", "why", "taught"], ["name", "explanation"]).map((c) => ({
+  concepts: shape(n?.concepts, ["name", "time", "explanation", "why", "taught", "unsure"], ["name", "explanation"]).map((c) => ({
     ...c,
     time: parseClock(c.time) === null ? "" : c.time,
   })),
@@ -62,10 +62,50 @@ export function mergeConcepts(concepts) {
       merged.set(name, { ...c });
       continue;
     }
-    for (const key of ["explanation", "why", "taught"]) if (c[key] && !same[key].includes(c[key])) same[key] = [same[key], c[key]].filter(Boolean).join("\n\n");
+    for (const key of ["explanation", "why", "taught", "unsure"]) if (c[key] && !same[key].includes(c[key])) same[key] = [same[key], c[key]].filter(Boolean).join("\n\n");
     same.time ||= c.time;
   }
   return [...merged.values()];
+}
+
+/** Speech tools are weak in Arabic mixed with English. The other languages come out right. */
+export const needsRepair = (cues) => /\p{Script=Arabic}/u.test(cues.map((c) => c.text).join(" "));
+
+const LINES = 60; // at once: more, and the AI starts to skip some
+
+/** Corrects the words a speech tool misheard, line by line, so every line keeps its time. What can't be corrected stays as it was. */
+export async function repairCues({ title, program, text, cues, settings, signal, onStep = () => {}, ask = askJson }) {
+  const { key, model } = settings;
+  const heard = cues.filter((c, i) => c.text !== cues[i - 1]?.text);
+  const parts = [];
+  for (let i = 0; i < heard.length; i += LINES) parts.push(heard.slice(i, i + LINES));
+  let done = 0;
+  let problem = null;
+  const step = () => onStep(`Correcting what I misheard, ${done} of ${parts.length} parts done`);
+  step();
+  const fixed = await Promise.all(
+    parts.map(async (part, n) => {
+      const before = heard.slice(Math.max(0, n * LINES - 4), n * LINES).map((c) => c.text).join(" ");
+      const user = repairMessage({ title, program, text, words: pageWords(title, text), before, lines: part.map((c) => c.text) });
+      try {
+        const { lines } = await ask({ key, model, signal, system: repairPrompt, user });
+        return part.map((c, i) => {
+          const line = lines?.[i];
+          // much longer than what was heard: that's a story, not a correction
+          return typeof line === "string" && line.length <= c.text.length * 2 + 40 ? { ...c, text: line.trim() } : c;
+        });
+      } catch (e) {
+        signal?.throwIfAborted();
+        problem = e;
+        return part;
+      } finally {
+        done++;
+        step();
+      }
+    }),
+  );
+  const result = fixed.flat().filter((c) => c.text);
+  return { cues: result.length ? result : cues, problem };
 }
 
 /** Lesson in, notes out: every part gets its own detailed notes, then one last question ties them together. */
