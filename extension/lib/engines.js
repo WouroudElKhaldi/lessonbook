@@ -33,7 +33,7 @@ export const usesGroq = (spoken, settings) => spoken !== "en" && Boolean(setting
 const GROQ = "https://api.groq.com/openai/v1/audio/transcriptions";
 
 /** The full-size Whisper on Groq's computers: faster, and better with mixed languages. The sound is sent to Groq. */
-export function groqEngine({ key, language, hint, fetchImpl = (...args) => fetch(...args), wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export function groqEngine({ key, language, hint, patience = 65, onWait = () => {}, fetchImpl = (...args) => fetch(...args), wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const stopped = new AbortController();
   let queue = Promise.resolve(); // one at a time: the free plan counts requests per minute
 
@@ -53,7 +53,8 @@ export function groqEngine({ key, language, hint, fetchImpl = (...args) => fetch
     if (res.ok) return realSpeech((await res.json()).segments);
     if (res.status === 401) throw new Error("Groq didn't accept your key. Check it in Settings.");
     const pause = Number(res.headers.get("retry-after")) || 5;
-    if (!lastTry && (res.status >= 500 || (res.status === 429 && pause <= 65))) {
+    if (!lastTry && (res.status >= 500 || (res.status === 429 && pause <= patience))) {
+      onWait(pause);
       await wait(pause * 1000);
       return request(audio, true);
     }

@@ -169,9 +169,9 @@ async function work(task, state) {
   }
 }
 const write = safely((page) => work({ kind: "write", page }, { note: "Understanding the lesson" }));
-const hearVideo = safely(async (page, options) => {
+const hearVideo = safely(async (page, options, quick = false) => {
   await store.saveSettings({ ...(await store.getSettings()), ...options });
-  await work({ kind: "hear", page, options }, { step: "loading" });
+  await work({ kind: "hear", page, options: { ...options, quick } }, { step: "loading" });
 });
 
 /** Shows what the hidden page says it's doing. */
@@ -247,7 +247,9 @@ function listenForm(page, heard, settings) {
   const audible = h("input", { type: "checkbox", checked: settings.audible });
   const left = h("p", { className: "quiet" });
   const where = h("p", { className: "quiet" });
-  const go = button("", () => hearVideo(page, { speed: speed.value, spoken: spoken.value, audible: audible.checked }), "main");
+  const choices = () => ({ speed: speed.value, spoken: spoken.value, audible: audible.checked });
+  const go = button("", () => hearVideo(page, choices()));
+  const quick = button("Get the words without playing it", () => hearVideo(page, choices(), true), "main");
   const count = () => {
     const from = heard.spoken === spoken.value ? (heard.cues.at(-1)?.t ?? 0) : 0;
     go.textContent = from ? `Continue listening from ${clock(from)}` : "Listen to the video";
@@ -262,8 +264,11 @@ function listenForm(page, heard, settings) {
   return h(
     "div",
     { className: "stack" },
-    h("p", {}, "I can play it, listen, and write down what the teacher says."),
-    h("div", { className: "pair" }, h("label", {}, "Video speed", speed), h("label", {}, "They speak", spoken)),
+    h("label", {}, "They speak", spoken),
+    h("p", {}, "The fast way: I read the video's sound directly. It doesn't work on every website."),
+    quick,
+    h("p", {}, "Or I can play it, listen, and write down what the teacher says."),
+    h("label", {}, "Video speed", speed),
     h("label", { className: "check" }, audible, "Let me hear it too"),
     left,
     go,
@@ -290,7 +295,7 @@ function listeningView(options) {
     words,
     settings,
     h("div", { className: "row" }, done, button("Cancel", stop)),
-    h("p", { className: "quiet" }, "You can close this panel and use other tabs. Only the lesson's tab must stay open, because the video plays there. What I hear is saved as we go."),
+    h("p", { className: "quiet" }, "You can close this panel and use other tabs. Only the lesson's tab must stay open. What I hear is saved as we go."),
   );
   return {
     element,
@@ -302,6 +307,12 @@ function listeningView(options) {
         if (!s.total) return;
         bar.value = s.loaded / s.total;
         line.textContent = `${Math.round(s.loaded / 1e6)} of ${Math.round(s.total / 1e6)} MB. Only the first time.`;
+      } else if (s.step === "reading") {
+        title.textContent = "Reading the video's sound";
+        bar.value = s.duration ? s.t / s.duration : 0;
+        line.textContent = `${clock(s.t)} of ${clock(s.duration)}, without playing it`;
+      } else if (s.step === "waiting") {
+        line.textContent = `Groq's free limit is reached. I'll go on by myself in about ${s.minutes} min.`;
       } else if (s.step === "listening") {
         settings.hidden = false;
         title.textContent = s.paused ? "Press play on the video" : "Listening";

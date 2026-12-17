@@ -9,6 +9,7 @@ import { findIdeas, needsRepair, repairCues, takeNotes } from "./notes.js";
 import { placeLesson } from "./place.js";
 import { mergeCues } from "./sound.js";
 import * as store from "./store.js";
+import { readSound } from "./stream.js";
 import { clock, isPartial } from "./transcript.js";
 
 /** How far we got in the video, when it isn't all of it: "17:40 of 38:12". */
@@ -131,9 +132,9 @@ export async function hear({ page, options, signal, on }) {
     return saving;
   };
   const engine = usesGroq(options.spoken, settings)
-    ? groqEngine({ key: settings.groqKey, language: options.spoken, hint: options.spoken === "ar" ? arabicHint(pageWords(placeLesson(page).title, page.text)) : "" })
+    ? groqEngine({ key: settings.groqKey, language: options.spoken, hint: options.spoken === "ar" ? arabicHint(pageWords(placeLesson(page).title, page.text)) : "", ...(options.quick && { patience: 3700, onWait: (s) => s > 65 && on.state({ step: "waiting", minutes: Math.ceil(s / 60) }) }) })
     : localEngine({ language: options.spoken, onLoading: ({ loaded, total }) => on.state({ step: "loading", loaded, total }) });
-  const result = await listen({
+  const result = await (options.quick ? readSound : listen)({
     tabId: page.tabId,
     frameId: page.videoFrame,
     from: cues.at(-1)?.t ?? 0,
