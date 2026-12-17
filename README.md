@@ -51,6 +51,7 @@ It can't see what's drawn on the screen.
 - Speech becomes text **on your computer**, with Whisper, and the sound isn't sent anywhere. The first time, it downloads a speech model: about 80 MB for English, 570 MB for other languages.
 - **Arabic mixed with English** works: choose "Arabic + English". It needs a graphics chip that supports WebGPU (most laptops from the last few years). The notes come out in the language you choose in Settings.
 - What it misheard in Arabic is corrected by DeepSeek before the notes are written. Words nobody can understand become `[unclear]`, and the notes say where they had to guess. For lessons you already have: open the lesson in the panel, then **Transcript → Correct this lesson**.
+- **Get the words without playing it** reads the sound directly from players that send a video in small pieces (HLS), through the lesson's own page. Nothing is saved except the words. It doesn't work on protected videos: Lessonbook leaves those alone, and you can still let it listen.
 - If you add a [Groq](https://console.groq.com) key, videos that aren't in English go to Groq instead: faster and more accurate, but the sound leaves your computer.
 - Play at x1, x1.5 or x2, skip or pause: the minutes in your notes stay right.
 - **You can close the panel.** Listening and writing go on in the background. The icon shows "…" while it works, "✓" when your notes are ready and "!" if something went wrong.
@@ -89,6 +90,7 @@ Keep the notes for yourself: lessons belong to the people who made them.
 | `worker.js`, `lib/work.js` | A hidden page that does the long work, so the panel can be closed |
 | `background.js` | Opens the panel, and does for the hidden page what Chrome doesn't let it do |
 | `lib/listen.js`, `lib/sound.js`, `lib/engines.js`, `lib/listen-worker.js` | Follows the video, cuts the sound in quiet moments, turns it into text |
+| `lib/stream.js` | Reads the sound without playing the video, when the player allows it |
 | `lib/notes.js`, `lib/prompts.js` | Detailed notes part by part, then one last question to tie them together |
 | `lib/markdown.js`, `lib/folder.js` | The five files of a lesson, and sending them to your own program |
 | `lib/book.js`, `book/` | Puts every lesson in your book, and the website that shows it |

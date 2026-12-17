@@ -23,6 +23,7 @@ const bookJs = join(work, "extension/lib/book.js");
 writeFileSync(bookJs, readFileSync(bookJs, "utf8").replace(":4950", ":4951"));
 
 const fixture = (name) => readFileSync(join(root, "tests/fixtures", name));
+const sounds = []; // what the fake Groq got
 let slow = 0; // how long the fake DeepSeek thinks, in ms
 const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url, "http://localhost");
@@ -39,15 +40,24 @@ const server = createServer(async (req, res) => {
     res.writeHead(206, { "Content-Type": "video/webm", "Accept-Ranges": "bytes", "Content-Range": `bytes ${from}-${body.length - 1}/${body.length}` });
     return res.end(body.subarray(from));
   }
+  if (/^\/pieces?\d*\.(ts|m3u8)$/.test(pathname)) return res.writeHead(200).end(fixture(pathname.slice(1)));
+  if (pathname === "/groq") {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    sounds.push(Buffer.concat(chunks).length);
+    return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ segments: [{ start: 2, end: 6, text: "خود rest day." }] }));
+  }
   if (pathname === "/captions.vtt") return res.writeHead(200, { "Content-Type": "text/vtt" }).end(fixture("captions.vtt"));
   if (pathname.startsWith("/courses/pots-and-plants/")) return res.writeHead(200, { "Content-Type": "text/html" }).end(fixture("buttons.html").toString().replace(/ aria-current="page"/, pathname.endsWith("/1.2-finding-the-light") ? "$&" : ""));
   let html = fixture("lesson.html").toString();
-  if (pathname.endsWith("/rest-day")) html = html.replace(/<track[^>]*>/, "");
+  if (pathname.endsWith("/rest-day")) html = html.replace(/<track[^>]*>/, "").replace("</body>", '<script>fetch("/pieces.m3u8")</script></body>');
   res.writeHead(200, { "Content-Type": "text/html" }).end(html);
 }).listen(0);
 await new Promise((r) => server.once("listening", r));
 const ai = join(work, "extension/lib/ai.js");
 writeFileSync(ai, readFileSync(ai, "utf8").replace("https://api.deepseek.com/chat/completions", `http://localhost:${server.address().port}/deepseek`));
+const engines = join(work, "extension/lib/engines.js");
+writeFileSync(engines, readFileSync(engines, "utf8").replace("https://api.groq.com/openai/v1/audio/transcriptions", `http://localhost:${server.address().port}/groq`));
 const site = `http://localhost:${server.address().port}/courses/garden-basics/chapters`;
 
 // the small program on the computer that takes finished lessons
@@ -375,6 +385,25 @@ try {
   const unmarked = await worker.evaluate(async () => (await chrome.tabs.query({})).find((t) => t.url?.endsWith("/1.3-first-pot")).id);
   const menu = await panel.evaluate(async (tabId) => (await chrome.scripting.executeScript({ target: { tabId }, func: (await import("./lib/read-page.js")).readMenu }))[0].result, unmarked);
   assert.deepEqual([menu.group, menu.modules], ["Module 1: Water & Light", ["Module 1: Water & Light", "Module 2: Starting Small"]]);
+  await panel.getByText("Your notes are ready").or(panel.getByText("Saved in your folder")).first().waitFor();
+  await click("Settings");
+  await panel.getByLabel("DeepSeek key").waitFor();
+
+  // the sound of a video, without playing it
+  await panel.evaluate(async () => {
+    const store = await import("./lib/store.js");
+    await store.saveSettings({ ...(await store.getSettings()), groqKey: "test-groq", spoken: "ar" });
+  });
+  await page.goto(`${site}/rest-day`);
+  await page.bringToFront();
+  await click("Lesson");
+  await click("Take notes from this page");
+  await panel.getByText("This video has no captions").waitFor();
+  await panel.screenshot({ path: join(shots, "no-captions.png"), fullPage: true });
+  await click("Get the words without playing it");
+  await until("the sound became words", async () => (await panel.evaluate(async () => (await import("./lib/store.js")).allLessons())).some((l) => l.heard && l.cues[0]?.t === 2 && l.cues[0].text === "خود rest day."));
+  assert.ok(sounds.length === 1 && Math.abs(sounds[0] / 32_000 - 12) < 0.5, `12 seconds of sound: ${sounds}`);
+  assert.equal(await page.evaluate(() => document.querySelector("video").paused), true);
   await panel.getByText("Your notes are ready").or(panel.getByText("Saved in your folder")).first().waitFor();
   await click("Settings");
   await panel.getByLabel("DeepSeek key").waitFor();
