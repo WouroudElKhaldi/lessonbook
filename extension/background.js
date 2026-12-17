@@ -2,6 +2,7 @@
 // Lessonbook access to the page you clicked on (activeTab), and to no other page.
 import { BOOK, fillBook } from "./lib/book.js";
 import { controlVideo } from "./lib/listen.js";
+import { findPlaylists, grab } from "./lib/stream.js";
 
 chrome.action.onClicked.addListener((tab) => chrome.sidePanel.open({ windowId: tab.windowId }));
 
@@ -25,6 +26,8 @@ const calls = {
   },
   address: async (tabId) => (await chrome.scripting.executeScript({ target: { tabId }, func: () => location.href }))[0]?.result,
   video: async (tabId, frameId, set) => (await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func: controlVideo, args: [set] }))[0]?.result,
+  playlists: async (tabId, frameId) => (await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func: findPlaylists }))[0]?.result,
+  grab: async (tabId, frameId, url, asText) => (await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func: grab, args: [url, asText] }))[0]?.result,
   tabSound: (tabId) => chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }),
   /** A sleeping laptop hears nothing. The screen may still turn off. */
   awake: (on) => (on ? chrome.power.requestKeepAwake("system") : chrome.power.releaseKeepAwake()),

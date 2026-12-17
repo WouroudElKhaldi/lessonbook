@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import { lessonFiles, lessonMarkdown } from "../extension/lib/markdown.js";
 import { cleanIdeas, cleanNotes, findIdeas, mergeConcepts, repairCues, takeNotes } from "../extension/lib/notes.js";
 import { courseTree, placeLesson, realName, slugs, tidyCourse } from "../extension/lib/place.js";
 import { mergeCues, quietPoint, RATE, Recorder, sentences, unloop, videoTime } from "../extension/lib/sound.js";
+import { readPlaylist, tsSound } from "../extension/lib/stream.js";
 import { clock, isPartial, parseClock, parseTranscript, splitText, transcriptText } from "../extension/lib/transcript.js";
 
 test("course and lesson come from the address", () => {
@@ -140,6 +141,18 @@ test("long lessons go in parts, and invented minutes are fixed or removed", asyn
   assert.equal(notes.bigPicture, "All of it");
   assert.equal(notes.summary.oneLine, "Short");
   assert.deepEqual(notes.study.important, [{ note: "N", why: "W" }]);
+});
+
+test("a list of video pieces: the lightest quality, its sound, and never a protected one", () => {
+  const at = "https://cdn.dev/v/list.m3u8?key=1";
+  const qualities = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900,RESOLUTION=1x1\nbig/v.m3u8\n#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=999,BANDWIDTH=200\nsmall/v.m3u8\n";
+  assert.equal(readPlaylist(qualities, at).next, "https://cdn.dev/v/small/v.m3u8");
+  const list = readPlaylist(readFileSync(new URL("fixtures/pieces.m3u8", import.meta.url), "utf8"), at);
+  assert.deepEqual([list.duration, list.pieces[2]], [12, { url: "https://cdn.dev/v/piece2.ts", t: 8, length: 4 }]);
+  assert.throws(() => readPlaylist('#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="k"\n#EXTINF:4,\na.ts', at), /protected/);
+  assert.throws(() => readPlaylist("<html>", at), /readable/);
+  const sound = tsSound(readFileSync(new URL("fixtures/piece0.ts", import.meta.url)));
+  assert.ok(sound.length > 5000 && sound[0] === 0xff && (sound[1] & 0xf0) === 0xf0);
 });
 
 test("misheard lines are corrected in place, and never lost by a bad answer", async () => {
