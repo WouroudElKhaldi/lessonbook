@@ -4,6 +4,7 @@ import { h } from "./lib/dom.js";
 import { usesGroq } from "./lib/engines.js";
 import { sendLessons } from "./lib/folder.js";
 import { ideaMarkdown, lessonMarkdown } from "./lib/markdown.js";
+import { needsRepair } from "./lib/notes.js";
 import { courseTree, placeLesson } from "./lib/place.js";
 import { readFrame, readMenu, seekVideo } from "./lib/read-page.js";
 import * as store from "./lib/store.js";
@@ -252,7 +253,7 @@ function listenForm(page, heard, settings) {
     go.textContent = from ? `Continue listening from ${clock(from)}` : "Listen to the video";
     where.textContent = usesGroq(spoken.value, settings)
       ? "The sound is sent to Groq, because you added its key in Settings. A faster speed uses less of its free limit."
-      : `It happens on your computer, and the sound isn't sent anywhere. The first time, it downloads a speech tool of about ${spoken.value === "en" ? "80" : "570"} MB.${spoken.value === "en" ? "" : " x1 or x1.5 gives better notes than x2."}`;
+      : `It happens on your computer, and the sound isn't sent anywhere. The first time, it downloads a speech tool of about ${spoken.value === "en" ? "80" : "570"} MB.${spoken.value === "en" ? "" : " Arabic mixed with English often comes out wrong this way: choose x1, or better, add a free Groq key in Settings."}`;
     left.textContent = page.duration ? `About ${minutes((page.duration - from) / Number(speed.value))} at this speed.` : "";
   };
   speed.addEventListener("change", count);
@@ -422,6 +423,7 @@ const conceptView = (c) =>
     prose(c.explanation),
     c.why && h("div", {}, h("span", { className: "label" }, "Why it matters"), prose(c.why)),
     c.taught && h("div", { className: "taught" }, h("span", { className: "label" }, "How they explained it"), prose(c.taught)),
+    c.unsure && h("div", {}, h("span", { className: "label" }, "Not sure I heard this right"), prose(c.unsure)),
   );
 
 function ideaView(idea, owner) {
@@ -447,6 +449,21 @@ function ideaView(idea, owner) {
 }
 
 const moreIdeas = safely((l) => work({ kind: "ideas", id: l.id }, { note: "Looking for your own way to tell it" }));
+
+const toRepair = (l) => l.heard && !l.repaired && needsRepair(l.cues);
+const repair = safely((ids) => work({ kind: "repair", ids }, { note: "Correcting what I misheard" }));
+
+function repairOffer(l) {
+  if (!toRepair(l)) return null;
+  const all = safely(async () => repair((await store.allLessons()).filter(toRepair).map((x) => x.id)));
+  return h(
+    "div",
+    { className: "stack" },
+    h("p", { className: "quiet" }, "A speech tool wrote this down, and it misheard words. I can correct them with DeepSeek, and write the notes again. Your own notes and ideas stay."),
+    button("Correct this lesson", () => repair([l.id]), "main", { disabled: Boolean(job) }),
+    button("Correct every lesson like this", all, "plain", { disabled: Boolean(job) }),
+  );
+}
 
 const field = (label, value, save) => h("label", {}, label, h("input", { value, dir: "auto", onchange: safely((e) => save(e.target.value.trim())) }));
 const part = (title, show, ...content) => show && h("section", {}, h("h2", {}, title), ...content);
@@ -566,6 +583,7 @@ function lessonView() {
       fold(
         "Transcript",
         "word for word",
+        repairOffer(shownLesson),
         part("What they say in the video", shownLesson.cues.length, prose(transcriptText(shownLesson.cues))),
         part("What is written on the page", shownLesson.text, prose(shownLesson.text)),
       ),

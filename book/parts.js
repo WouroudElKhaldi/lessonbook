@@ -39,7 +39,7 @@ export const PARTS = {
       n.concepts.length,
       openAll(),
       ...n.concepts.map((c) =>
-        foldable(c.name, c.time && h("span", { className: "quiet" }, c.time), prose(c.explanation), labelled("Why it matters", c.why), labelled("How they explained it", c.taught, "taught")),
+        foldable(c.name, c.time && h("span", { className: "quiet" }, c.time), prose(c.explanation), labelled("Why it matters", c.why), labelled("How they explained it", c.taught, "taught"), labelled("Not sure I heard this right", c.unsure)),
       ),
     ),
     section("How this person teaches", n.teacher, prose(n.teacher)),

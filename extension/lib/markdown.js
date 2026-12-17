@@ -29,7 +29,7 @@ export function lessonFiles({ title, url, course, group, savedAt, notes, myNotes
   const top = (name) => `# ${title}: ${name}\n\n${[course, group].filter(Boolean).join(" › ")} · ${savedAt.slice(0, 10)} · ${url}\n${until && `\n> Only part of the video: ${until}.\n`}`;
   const { summary, study } = notes;
   const concepts = notes.concepts.map((c) =>
-    [`### ${c.name}${c.time ? ` (${c.time})` : ""}`, c.explanation, c.why && `**Why it matters:** ${c.why}`, c.taught && `**How they explained it:** ${c.taught}`]
+    [`### ${c.name}${c.time ? ` (${c.time})` : ""}`, c.explanation, c.why && `**Why it matters:** ${c.why}`, c.taught && `**How they explained it:** ${c.taught}`, c.unsure && `**Not sure I heard this right:** ${c.unsure}`]
       .filter(Boolean)
       .join("\n\n"),
   );
