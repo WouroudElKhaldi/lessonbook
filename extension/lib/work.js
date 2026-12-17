@@ -132,7 +132,7 @@ export async function hear({ page, options, signal, on }) {
     return saving;
   };
   const engine = usesGroq(options.spoken, settings)
-    ? groqEngine({ key: settings.groqKey, language: options.spoken, hint: options.spoken === "ar" ? arabicHint(pageWords(placeLesson(page).title, page.text)) : "", ...(options.quick && { patience: 3700, onWait: (s) => s > 65 && on.state({ step: "waiting", minutes: Math.ceil(s / 60) }) }) })
+    ? groqEngine({ key: settings.groqKey, language: options.spoken, hint: options.spoken === "ar" ? arabicHint(pageWords(placeLesson(page).title, page.text)) : "", onWait: (s) => on.state({ wait: s > 20 ? Math.ceil(s / 60) : 0 }) })
     : localEngine({ language: options.spoken, onLoading: ({ loaded, total }) => on.state({ step: "loading", loaded, total }) });
   const result = await (options.quick ? readSound : listen)({
     tabId: page.tabId,

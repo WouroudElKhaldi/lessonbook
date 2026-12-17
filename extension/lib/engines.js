@@ -33,11 +33,11 @@ export const usesGroq = (spoken, settings) => spoken !== "en" && Boolean(setting
 const GROQ = "https://api.groq.com/openai/v1/audio/transcriptions";
 
 /** The full-size Whisper on Groq's computers: faster, and better with mixed languages. The sound is sent to Groq. */
-export function groqEngine({ key, language, hint, patience = 65, onWait = () => {}, fetchImpl = (...args) => fetch(...args), wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export function groqEngine({ key, language, hint, patience = 3700, onWait = () => {}, fetchImpl = (...args) => fetch(...args), wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const stopped = new AbortController();
   let queue = Promise.resolve(); // one at a time: the free plan counts requests per minute
 
-  async function request(audio, lastTry = false) {
+  async function request(audio, lastTry = false, waits = 0) {
     const body = new FormData();
     body.append("file", new Blob([wav(audio)], { type: "audio/wav" }), "lesson.wav");
     for (const [k, v] of Object.entries({ model: "whisper-large-v3", language, prompt: hint, response_format: "verbose_json", temperature: "0" })) body.append(k, v);
@@ -53,10 +53,16 @@ export function groqEngine({ key, language, hint, patience = 65, onWait = () => 
     if (res.ok) return realSpeech((await res.json()).segments);
     if (res.status === 401) throw new Error("Groq didn't accept your key. Check it in Settings.");
     const pause = Number(res.headers.get("retry-after")) || 5;
-    if (!lastTry && (res.status >= 500 || (res.status === 429 && pause <= patience))) {
+    // the free plan counts sound per hour: wait for it, as often as needed
+    if (res.status === 429 && pause <= patience && waits < 6) {
       onWait(pause);
+      await wait((pause + 2) * 1000);
+      onWait(0);
+      return request(audio, lastTry, waits + 1);
+    }
+    if (!lastTry && res.status >= 500) {
       await wait(pause * 1000);
-      return request(audio, true);
+      return request(audio, true, waits);
     }
     if (res.status === 429) throw new Error(`You reached Groq's free limit. What I heard is saved: continue in about ${Math.ceil(pause / 60)} min.`);
     throw new Error(`Groq answered with error ${res.status}. What I heard is saved, try again later.`);

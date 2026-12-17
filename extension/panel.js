@@ -311,8 +311,6 @@ function listeningView(options) {
         title.textContent = "Reading the video's sound";
         bar.value = s.duration ? s.t / s.duration : 0;
         line.textContent = `${clock(s.t)} of ${clock(s.duration)}, without playing it`;
-      } else if (s.step === "waiting") {
-        line.textContent = `Groq's free limit is reached. I'll go on by myself in about ${s.minutes} min.`;
       } else if (s.step === "listening") {
         settings.hidden = false;
         title.textContent = s.paused ? "Press play on the video" : "Listening";
@@ -325,6 +323,7 @@ function listeningView(options) {
         bar.removeAttribute("value");
         line.textContent = s.waiting === 1 ? "1 piece left" : `${s.waiting} pieces left`;
       }
+      if (s.wait) line.textContent = `Groq's free limit is reached for now. I'll go on by myself in about ${s.wait} min, nothing is lost. Keep the lesson's tab open.`;
     },
   };
 }

@@ -237,7 +237,7 @@ test("the page's technical words become a short list", () => {
   assert.ok(hint.length <= 400);
 });
 
-test("Groq: sends a real sound file, waits when asked, explains the limit", async () => {
+test("Groq: sends a real sound file, waits out the free limit by itself, explains a longer one", async () => {
   const sound = new Float32Array(RATE).fill(0.1);
   const limit = (seconds) => new Response("", { status: 429, headers: { "retry-after": String(seconds) } });
   const ok = new Response(JSON.stringify({ segments: [{ start: 0, end: 1, text: "start up" }] }));
@@ -252,12 +252,15 @@ test("Groq: sends a real sound file, waits when asked, explains the limit", asyn
   };
   const first = run([limit(7), ok]);
   assert.deepEqual(await first.result, [{ at: 0, text: "start up" }]);
-  assert.deepEqual(first.waits, [7000]);
+  assert.deepEqual(first.waits, [9000]);
+  const hour = run([limit(600), limit(1200), ok]);
+  assert.deepEqual(await hour.result, [{ at: 0, text: "start up" }]);
+  assert.deepEqual(hour.waits, [602_000, 1_202_000]);
   const file = new DataView(await first.sent[0].get("file").arrayBuffer());
   assert.equal(file.byteLength, 44 + RATE * 2);
   assert.equal(file.getUint32(24, true), RATE);
   assert.equal(first.sent[0].get("language"), "ar");
-  await assert.rejects(run([limit(600)]).result, /free limit.*10 min/);
+  await assert.rejects(run([limit(5000)]).result, /free limit.*84 min/);
   await assert.rejects(run([new Response("", { status: 401 })]).result, /didn't accept your key/);
 });
 
