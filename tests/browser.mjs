@@ -331,6 +331,12 @@ try {
   await big.getByRole("button", { name: "Open all" }).click();
   await big.getByText("Doing a little every day beats doing a lot once.").waitFor();
   assert.equal(await big.locator("main img").count(), 0, "text from the AI must stay text");
+  for (const [format, start] of [["PDF", "%PDF-"], ["Word", "PK"], ["Markdown", "# Small Steps Beat Big Plans"]]) {
+    const [file] = await Promise.all([big.waitForEvent("download"), big.getByRole("button", { name: format, exact: true }).click()]);
+    const saved = join(shots, file.suggestedFilename());
+    await file.saveAs(saved);
+    assert.ok(readFileSync(saved, "utf8").startsWith(start), format);
+  }
   await big.getByRole("button", { name: "I've read it" }).click();
   await big.getByRole("button", { name: "Read. Mark as not read" }).waitFor();
   await big.locator(".turn a").click();

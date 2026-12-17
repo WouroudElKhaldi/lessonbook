@@ -63,6 +63,8 @@ Everything you learn, on one shelf: each program, its courses, and their lessons
 
 Double-click `OPEN-MY-BOOK.cmd`, or run `npm run book`. It opens at `http://127.0.0.1:4950`. New lessons come in by themselves, also the ones you made while it was closed. You can search in everything, go from one lesson to the next, and mark what you've read. **Change the order** lets you drag courses, modules and lessons into your own order.
 
+At the end of a lesson, **Export this lesson** saves all of it as a PDF, a Word file or Markdown. The PDF is made by the Chrome on your computer, so nothing is sent anywhere.
+
 The lessons are saved in `my-lessons`, which Git ignores. They stay there even if you remove the extension.
 
 ## Your data
