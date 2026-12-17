@@ -1,10 +1,12 @@
 // Your book: every lesson of every program, as a website on your own computer. Only this computer can open it.
 // node book/server.mjs, or double-click OPEN-MY-BOOK.cmd
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { cleanIdeas, cleanNotes } from "../extension/lib/notes.js";
 
 const PORT = Number(process.env.BOOK_PORT ?? 4950); // the extension only knows 4950, the tests use another one
@@ -72,6 +74,7 @@ export function openShelf(dir) {
   const find = (id) => (shelf.get(id)?.lesson ? shelf.get(id) : fail(404, "This lesson isn't in your book."));
   return {
     have: () => Object.fromEntries([...shelf.values()].map((e) => [e.id, e.version])),
+    find,
     lessons: () => [...shelf.values()].filter((e) => e.lesson).map((e) => ({ ...e.lesson, read: e.read })),
     put({ version, lesson }) {
       const clean = readLesson(lesson);
@@ -104,6 +107,29 @@ async function body(req) {
   }
 }
 
+function findChrome() {
+  const { ProgramFiles, "ProgramFiles(x86)": x86, LOCALAPPDATA } = process.env;
+  const windows = [ProgramFiles, x86, LOCALAPPDATA].filter(Boolean).map((d) => path.join(d, "Google/Chrome/Application/chrome.exe"));
+  return [...windows, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome"].find((f) => fs.existsSync(f));
+}
+
+/** A hidden Chrome, with an empty profile of its own, prints the lesson's page. */
+async function makePdf(id) {
+  const chrome = findChrome() ?? fail(501, "A PDF needs Google Chrome, and I didn't find it on this computer.");
+  const dir = fs.mkdtempSync(path.join(tmpdir(), "lessonbook-pdf-"));
+  const file = path.join(dir, "lesson.pdf");
+  const options = ["--headless", "--disable-gpu", "--no-first-run", `--user-data-dir=${path.join(dir, "profile")}`, "--no-pdf-header-footer", "--virtual-time-budget=10000", `--print-to-pdf=${file}`];
+  try {
+    await promisify(execFile)(chrome, [...options, `${HERE}/#print/${encodeURIComponent(id)}`], { timeout: 60_000 });
+    return await fs.promises.readFile(file);
+  } catch (e) {
+    console.error(e);
+    return fail(500, "Chrome couldn't make the PDF. Try again, or export it as Word.");
+  } finally {
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}); // Chrome can be slow to let go
+  }
+}
+
 export function bookServer(shelf) {
   const routes = {
     "GET /have": () => shelf.have(),
@@ -112,13 +138,14 @@ export function bookServer(shelf) {
     "GET /order": () => shelf.order(),
     "POST /order": async (req) => shelf.arrange(await body(req)),
     "POST /read": async (req) => shelf.read(await body(req)),
+    "POST /pdf": async (req) => makePdf(shelf.find((await body(req)).id).id),
     "POST /remove": async (req) => shelf.remove(await body(req)),
   };
   return http.createServer(async (req, res) => {
     const reply = (status, type, data) =>
       res
         .writeHead(status, {
-          "content-type": /^(image|font)/.test(type) ? type : `${type}; charset=utf-8`,
+          "content-type": /^(image|font|application\/pdf)/.test(type) ? type : `${type}; charset=utf-8`,
           "cache-control": "no-store",
           "x-content-type-options": "nosniff",
           "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
@@ -130,7 +157,10 @@ export function bookServer(shelf) {
       if (host !== `127.0.0.1:${PORT}` || (origin && origin !== HERE && origin !== EXTENSION)) fail(403, "Not allowed.");
       const { pathname } = new URL(req.url, HERE);
       const route = routes[`${req.method} ${pathname}`];
-      if (route) return reply(200, "application/json", JSON.stringify((await route(req)) ?? { ok: true }));
+      if (route) {
+        const answer = (await route(req)) ?? { ok: true };
+        return Buffer.isBuffer(answer) ? reply(200, "application/pdf", answer) : reply(200, "application/json", JSON.stringify(answer));
+      }
       if (req.method !== "GET") fail(404, "Not found.");
       const file = pathname === "/" ? "/book/index.html" : FILES.test(pathname) ? pathname : fail(404, "Not found.");
       const data = await fs.promises.readFile(path.join(root, file)).catch(() => fail(404, "Not found."));
@@ -145,11 +175,7 @@ export function bookServer(shelf) {
 /** Your lessons come from the extension, so the book opens in Chrome, even when another browser is your usual one. */
 function openBrowser() {
   if (process.platform !== "win32") return;
-  const { ProgramFiles, "ProgramFiles(x86)": x86, LOCALAPPDATA } = process.env;
-  const chrome = [ProgramFiles, x86, LOCALAPPDATA]
-    .filter(Boolean)
-    .map((d) => path.join(d, "Google/Chrome/Application/chrome.exe"))
-    .find((f) => fs.existsSync(f));
+  const chrome = findChrome();
   spawn(chrome ?? "explorer.exe", [HERE], { detached: true, stdio: "ignore" })
     .on("error", () => console.log(`Open ${HERE} in Chrome.`))
     .unref();
