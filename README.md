@@ -50,6 +50,7 @@ It can't see what's drawn on the screen.
 ### Listening
 - Speech becomes text **on your computer**, with Whisper, and the sound isn't sent anywhere. The first time, it downloads a speech model: about 80 MB for English, 570 MB for other languages.
 - **Arabic mixed with English** works: choose "Arabic + English". It needs a graphics chip that supports WebGPU (most laptops from the last few years). The notes come out in the language you choose in Settings.
+- What it misheard in Arabic is corrected by DeepSeek before the notes are written. Words nobody can understand become `[unclear]`, and the notes say where they had to guess. For lessons you already have: open the lesson in the panel, then **Transcript → Correct this lesson**.
 - If you add a [Groq](https://console.groq.com) key, videos that aren't in English go to Groq instead: faster and more accurate, but the sound leaves your computer.
 - Play at x1, x1.5 or x2, skip or pause: the minutes in your notes stay right.
 - **You can close the panel.** Listening and writing go on in the background. The icon shows "…" while it works, "✓" when your notes are ready and "!" if something went wrong.
