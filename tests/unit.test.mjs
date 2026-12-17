@@ -402,3 +402,13 @@ test("a question is answered from the lesson, at a minute that exists", async ()
   assert.ok(sent.includes("[0:15] a walker") && sent.includes("Question: Why small?") && sent.includes("- Before?"));
   assert.deepEqual(cleanAsked([{ q: "x", a: "y", time: "soon", inLesson: false }, { q: "no answer" }]), [{ q: "x", a: "y", time: "", inLesson: false }]);
 });
+
+test("an idea remembers what you did with it, and new ideas learn from what you posted", async () => {
+  const [idea] = cleanIdeas([{ topic: "T", myWay: "M", status: "posted", link: "javascript:alert(1)", result: "2k views" }]);
+  assert.deepEqual([idea.status, idea.link, idea.result], ["posted", "", "2k views"]);
+  assert.equal(cleanIdeas([{ topic: "T", myWay: "M", status: "viral" }])[0].status, "idea");
+  let sent = "";
+  const lesson = { title: "L", notes: cleanNotes({}), myNotes: "", ideas: [] };
+  await findIdeas({ lesson, settings: {}, posted: [{ ...idea, format: "reel", hook: "H" }], ask: async ({ user }) => ((sent = user), { reason: "r", ideas: [] }) });
+  assert.ok(sent.includes("- reel: T. Hook: H. How it did: 2k views"));
+});

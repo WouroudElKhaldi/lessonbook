@@ -33,6 +33,9 @@ async function saveIdeas(id, { ideas, worth }) {
   if (now) await store.saveLesson({ ...now, ideas: [...ideas, ...now.ideas], worth, sent: false });
 }
 
+/** What you posted, from every lesson: new ideas learn from how it did. */
+const postedIdeas = async () => (await store.allLessons()).flatMap((l) => l.ideas.filter((i) => i.status === "posted"));
+
 export async function write({ page, signal, on }) {
   if (!page.cues.length && page.text.length < 200) throw new Error("There's almost no text on this page, and no captions. Open a lesson, or paste its transcript.");
   const place = placeLesson(page);
@@ -56,7 +59,7 @@ export async function write({ page, signal, on }) {
     onStep: (note) => on.state({ step: "writing", note }),
     onConcepts: (concepts) => {
       const soFar = { title: place.title, notes: { concepts }, myNotes: before?.myNotes ?? "", ideas: before?.ideas ?? [] };
-      if (program?.content) ideas = findIdeas({ lesson: soFar, program, settings, signal }).catch((problem) => ({ problem }));
+      if (program?.content) ideas = postedIdeas().then((posted) => findIdeas({ lesson: soFar, program, settings, signal, posted })).catch((problem) => ({ problem }));
     },
   });
   const sameCourse = (await store.allLessons()).find((l) => place.courseId && l.courseId === place.courseId);
@@ -116,7 +119,7 @@ export async function moreIdeas({ id, signal, on }) {
   on.state({ note: "Looking for your own way to tell it" });
   const settings = await store.getSettings();
   const lesson = await store.getLesson(id);
-  await saveIdeas(id, await findIdeas({ lesson, program: settings.programs.find((p) => p.id === lesson.program), settings, signal }));
+  await saveIdeas(id, await findIdeas({ lesson, program: settings.programs.find((p) => p.id === lesson.program), settings, signal, posted: await postedIdeas() }));
   on.saved(id);
   return toFolder();
 }

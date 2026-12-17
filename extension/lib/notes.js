@@ -42,9 +42,14 @@ export const cleanNotes = (n) => ({
 export const cleanAsked = (asked) =>
   shape(asked, ["q", "a", "time"], ["q", "a"]).map((x, i) => ({ ...x, time: parseClock(x.time) === null ? "" : x.time, inLesson: list(asked).filter((y) => str(y?.q) && str(y?.a))[i].inLesson !== false }));
 
+/** What you did with an idea: nothing yet, a draft, or posted, with its link and how it did. */
+export const IDEA_STATUS = ["idea", "draft", "posted"];
+
 export const cleanIdeas = (ideas) =>
-  shape(ideas, ["topic", "series", "part", "theirWay", "myWay", "why", "hook", "format", "check"], ["topic", "myWay"]).map((idea, i) => ({
+  shape(ideas, ["topic", "series", "part", "theirWay", "myWay", "why", "hook", "format", "check", "status", "link", "result"], ["topic", "myWay"]).map((idea, i) => ({
     ...idea,
+    status: IDEA_STATUS.includes(idea.status) ? idea.status : "idea",
+    link: /^https?:\/\//.test(idea.link) ? idea.link : "",
     beats: list(list(ideas).filter((x) => str(x?.topic) && str(x?.myWay))[i].beats).map(str).filter(Boolean),
   }));
 
@@ -148,9 +153,10 @@ export async function takeNotes({ title, program, text, cues, heard = false, set
   return cleanNotes({ ...overview, summary, study, ...all });
 }
 
-export async function findIdeas({ lesson, program, settings, signal, ask = askJson }) {
+/** `posted`: the ideas you already posted, from every lesson, so new ones learn from how they did. */
+export async function findIdeas({ lesson, program, settings, signal, posted = [], ask = askJson }) {
   const { key, model, lang, voice } = settings;
-  const answer = await ask({ key, model, signal, system: ideasPrompt(lang, voice), user: ideasMessage({ ...lesson, program }) });
+  const answer = await ask({ key, model, signal, system: ideasPrompt(lang, voice), user: ideasMessage({ ...lesson, program, posted }) });
   const ideas = cleanIdeas(answer.ideas);
   const reason = str(answer.reason);
   if (!ideas.length && !reason) throw new Error("No ideas came back this time. Try again.");

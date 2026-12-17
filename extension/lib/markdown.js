@@ -20,6 +20,7 @@ export const ideaMarkdown = (i) =>
     i.why && `**Why it matters:** ${i.why}`,
     i.beats.map((b, n) => `${n + 1}. ${b}`).join("\n"),
     i.check && `**Check first:** ${i.check}`,
+    i.status && i.status !== "idea" && `**Status:** ${i.status}${i.link ? ` · ${i.link}` : ""}${i.result ? ` · ${i.result}` : ""}`,
   ]
     .filter(Boolean)
     .join("\n\n");

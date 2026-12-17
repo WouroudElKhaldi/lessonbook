@@ -527,6 +527,8 @@ const conceptView = (c) =>
     c.unsure && h("div", {}, h("span", { className: "label" }, "Not sure I heard this right"), prose(c.unsure)),
   );
 
+const STATUS = [["idea", "Not made yet"], ["draft", "Draft"], ["posted", "Posted"]];
+
 function ideaView(idea, owner) {
   const line = (label, text) => text && h("div", {}, h("span", { className: "label" }, label), prose(text));
   const remove = async () => {
@@ -534,6 +536,23 @@ function ideaView(idea, owner) {
     await store.saveLesson(Object.assign(owner, { sent: false }));
     await show();
   };
+  const change = (changes) =>
+    safely(async () => {
+      const now = await store.getLesson(owner.id); // "What I think" may have changed meanwhile
+      const at = owner.ideas.indexOf(idea);
+      Object.assign(idea, changes);
+      await store.saveLesson({ ...now, ideas: now.ideas.map((x, n) => (n === at ? { ...x, ...changes } : x)), sent: false });
+    });
+  const link = h("input", { type: "url", value: idea.link, placeholder: "https://", onchange: (e) => change({ link: /^https?:\/\//.test(e.target.value.trim()) ? e.target.value.trim() : "" })() });
+  const result = h("input", { value: idea.result, dir: "auto", placeholder: "3k views, lots of saves, nobody cared…", onchange: (e) => change({ result: e.target.value.trim() })() });
+  const posted = h("div", { className: "stack", hidden: idea.status !== "posted" }, h("label", {}, "Link to the post", link), h("label", {}, "How it did", result));
+  const status = picker(STATUS, idea.status, {
+    "aria-label": "What I did with it",
+    onchange: (e) => {
+      posted.hidden = e.target.value !== "posted";
+      change({ status: e.target.value })();
+    },
+  });
   return h(
     "article",
     { className: "concept" },
@@ -545,6 +564,8 @@ function ideaView(idea, owner) {
     line("Why it matters", idea.why),
     idea.beats.length > 0 && h("ol", { dir: "auto" }, idea.beats.map((b) => h("li", {}, b))),
     line("Check first", idea.check),
+    h("label", {}, "What I did with it", status),
+    posted,
     h("div", { className: "row" }, button("Copy", copy(() => ideaMarkdown(idea))), button("Remove", safely(remove), "plain danger")),
   );
 }
@@ -835,16 +856,33 @@ async function coursesView() {
   return [button("Open my book", openBook(), "main"), search, tree];
 }
 
+let ideasShown = ""; // which ideas the Ideas screen shows: all of them, or one status
+
 async function ideasView() {
   const lessons = (await store.allLessons()).filter((l) => l.ideas.length);
   if (!lessons.length) {
     return [h("section", {}, h("h1", {}, "No ideas yet"), h("p", {}, "They come with a lesson's notes, when there is something in it worth posting."))];
   }
   const everything = () => lessons.map((l) => `## ${l.title}\n\n${l.ideas.map(ideaMarkdown).join("\n\n")}`).join("\n\n");
-  return [
-    button("Copy all ideas", copy(everything)),
-    ...lessons.map((l) => h("section", {}, h("div", {}, path(l), h("h2", { dir: "auto" }, l.title)), l.ideas.map((i) => ideaView(i, l)))),
-  ];
+  const all = lessons.flatMap((l) => l.ideas);
+  const count = (s) => all.filter((i) => i.status === s).length;
+  const list = h("div", { className: "stack" });
+  const draw = (wanted) =>
+    list.replaceChildren(
+      ...lessons
+        .map((l) => [l, l.ideas.filter((i) => !wanted || i.status === wanted)])
+        .filter(([, ideas]) => ideas.length)
+        .map(([l, ideas]) => h("section", {}, h("div", {}, path(l), h("h2", { dir: "auto" }, l.title)), ideas.map((i) => ideaView(i, l)))),
+    );
+  const filter = picker([["", `All (${all.length})`], ...STATUS.map(([v, text]) => [v, `${text} (${count(v)})`])], ideasShown, {
+    "aria-label": "Show",
+    onchange: (e) => {
+      ideasShown = e.target.value;
+      draw(ideasShown);
+    },
+  });
+  draw(ideasShown);
+  return [h("div", { className: "row" }, button("Copy all ideas", copy(everything)), filter), count("posted") > 0 && h("p", { className: "quiet" }, "New ideas learn from what you posted and how it did."), list];
 }
 
 /** One program in the settings: open it to change it. */

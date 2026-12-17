@@ -61,13 +61,15 @@ export const PARTS = {
     ...ideas.map((i) =>
       foldable(
         i.topic,
-        h("span", { className: "quiet" }, [i.format, i.series && `${i.series}${i.part && `, part ${i.part}`}`].filter(Boolean).join(" · ")),
+        h("span", { className: "quiet" }, [i.status === "posted" ? "Posted" : i.status === "draft" ? "Draft" : "", i.format, i.series && `${i.series}${i.part && `, part ${i.part}`}`].filter(Boolean).join(" · ")),
         labelled("Hook", i.hook),
         labelled("My way", i.myWay, "taught"),
         i.beats.length > 0 && list(i.beats, "ol"),
         labelled("Their way (don't reuse it)", i.theirWay),
         labelled("Why it matters", i.why),
         labelled("Check first", i.check),
+        labelled("How it did", i.result),
+        i.link && h("a", { href: i.link, target: "_blank", rel: "noreferrer" }, "See the post"),
       ),
     ),
     !worth && !ideas.length && prose("No content ideas for this lesson."),

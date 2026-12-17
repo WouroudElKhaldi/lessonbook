@@ -173,7 +173,7 @@ Rules:
 - No "game-changer", no "unlock", no "In today's world", no "It's not X, it's Y".
 - ${language(lang)} ${SAFE}`;
 
-export const ideasMessage = ({ title, program, notes, myNotes, ideas }) =>
+export const ideasMessage = ({ title, program, notes, myNotes, ideas, posted = [] }) =>
   `${about(program)}Lesson: ${title}
 
 <notes>
@@ -181,7 +181,14 @@ ${JSON.stringify({ bigPicture: notes.bigPicture, teacher: notes.teacher, concept
 </notes>
 
 What the creator wrote while learning: ${myNotes || "nothing yet"}
-${ideas.length ? `\nIdeas they already have, find different ones:\n${ideas.map((i) => `- ${i.topic}: ${i.hook}`).join("\n")}` : ""}`;
+${ideas.length ? `\nIdeas they already have, find different ones:\n${ideas.map((i) => `- ${i.topic}: ${i.hook}`).join("\n")}` : ""}${
+    posted.length
+      ? `\nWhat they already posted, and how it did. Lean toward the formats and angles that worked, say so in "reason", and never repeat a posted topic:\n${posted
+          .slice(-15)
+          .map((i) => `- ${i.format || "post"}: ${i.topic}. Hook: ${i.hook}. How it did: ${i.result || "not written"}`)
+          .join("\n")}`
+      : ""
+  }`;
 
 export const askPrompt = (lang) => `A student asks a question about one lesson they studied. Answer it from the lesson.
 
