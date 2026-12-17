@@ -307,6 +307,7 @@ try {
   assert.equal(await big.locator("#note").isVisible(), false);
   await big.screenshot({ path: join(shots, "book-shelf.png") });
   await big.locator(".cover").click();
+  await big.locator(".go").waitFor();
   assert.deepEqual(await big.locator(".chapter h2").allInnerTexts(), ["Foundations", "First Harvest"]);
   await big.screenshot({ path: join(shots, "book-course.png") });
   // your own order, and back
