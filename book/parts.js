@@ -1,6 +1,6 @@
 // The five parts of a lesson, as pages to read.
 import { h } from "/extension/lib/dom.js";
-import { transcriptText } from "/extension/lib/transcript.js";
+import { transcriptText, writtenBy } from "/extension/lib/transcript.js";
 
 export const prose = (text) => h("p", { className: "prose", dir: "auto" }, text);
 const list = (items, tag = "ul") => h(tag, { dir: "auto" }, items.map((i) => h("li", {}, i)));
@@ -46,8 +46,9 @@ export const PARTS = {
     section("Words", n.terms.length, h("dl", { dir: "auto" }, n.terms.map((t) => h("div", {}, h("dt", {}, t.term), h("dd", {}, t.meaning))))),
     section("Code and formulas", n.code.length, ...n.code.map((c) => h("div", { className: "stack" }, h("pre", { tabIndex: 0 }, c.snippet), prose(c.meaning)))),
   ],
-  Notes: ({ notes: { study: s, remember, questions }, myNotes }) => [
+  Notes: ({ notes: { study: s, remember, questions }, myNotes, asked = [] }) => [
     section("What I think", myNotes, prose(myNotes)),
+    section("Questions I asked", asked.length, ...asked.map((x) => foldable(x.q, x.time && h("span", { className: "quiet" }, x.time), ...x.a.split(/\n\s*\n/).map(prose)))),
     section("Important", s.important.length, list(s.important.map((x) => strong(x.note, x.why)))),
     section("Easy to mix up", s.mixUps.length, ...s.mixUps.map((x) => h("div", { className: "taught stack" }, labelled("People think", x.wrong), labelled("In fact", x.right)))),
     section("Remember", remember.length, list(remember)),
@@ -71,8 +72,8 @@ export const PARTS = {
     ),
     !worth && !ideas.length && prose("No content ideas for this lesson."),
   ],
-  Transcript: ({ cues, text, heard }) => [
-    section("What they say in the video", cues.length, heard && h("p", { className: "quiet" }, "Written down by a speech tool, so some words are wrong."), ...transcriptText(cues).split("\n").map(prose)),
+  Transcript: ({ cues, text, heard, heardBy = [] }) => [
+    section("What they say in the video", cues.length, heard && h("p", { className: "quiet" }, `Written down by a speech tool${heardBy.length ? ` ${writtenBy(heardBy)}` : ""}, so some words are wrong.`), ...transcriptText(cues).split("\n").map(prose)),
     section("What is written on the page", text, prose(text)),
     !cues.length && !text && prose("The transcript wasn't saved for this lesson."),
   ],

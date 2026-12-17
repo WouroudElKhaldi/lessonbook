@@ -1,6 +1,6 @@
 // Everything stays in this browser: chrome.storage.local, one entry per lesson.
 import { call } from "./background-call.js";
-import { cleanIdeas, cleanNotes } from "./notes.js";
+import { cleanAsked, cleanIdeas, cleanNotes } from "./notes.js";
 import { tidyCourse } from "./place.js";
 
 const PREFIX = "lesson:";
@@ -18,7 +18,7 @@ const myVoice = () =>
 
 export async function getSettings() {
   const { settings = {} } = await db.get("settings");
-  return { key: "", groqKey: "", model: "deepseek-flash", lang: "English", speed: "1.5", spoken: "en", audible: true, engine: "groq", ...settings, programs: cleanPrograms(settings.programs), voice: settings.voice || (await myVoice()).trim() };
+  return { key: "", groqKey: "", model: "deepseek-flash", lang: "English", speed: "1.5", spoken: "en", audible: true, engines: {}, ...settings, programs: cleanPrograms(settings.programs), voice: settings.voice || (await myVoice()).trim() };
 }
 /** What you are following: { id, name, about, content }. `content` says if you want content ideas from it. */
 function cleanPrograms(list) {
@@ -55,7 +55,17 @@ export function lessonId(address) {
 }
 
 // lessons saved by an older version don't have every part yet
-const whole = (l) => l && { program: "", cues: [], text: "", until: "", worth: "", sent: false, ...l, notes: cleanNotes(l.notes) };
+const whole = (l) => l && { program: "", cues: [], text: "", until: "", worth: "", sent: false, heardBy: [], asked: [], ...l, notes: cleanNotes(l.notes) };
+/** Who wrote down what was said: "groq", "local", or both when listening went on with the other one. */
+export const cleanHeardBy = (v) => (Array.isArray(v) ? [...new Set(v.filter((x) => x === "groq" || x === "local"))] : []);
+
+// How much sound went to Groq, so you can see where its free limit stands: [time in ms, seconds], for one day.
+export async function addGroqUse(seconds) {
+  const { groqUse = [] } = await db.get("groqUse");
+  const now = Date.now();
+  await db.set({ groqUse: [...groqUse.filter(([t]) => now - t < 86_400_000), [now, seconds]] });
+}
+export const groqUses = async () => (await db.get("groqUse")).groqUse ?? [];
 // How the last job ended, for when the panel was closed. It's shown once.
 export const saveOutcome = (outcome) => db.set({ outcome });
 export async function takeOutcome() {
@@ -92,7 +102,7 @@ export async function allLessons() {
 
 // What Lessonbook heard in a video is kept, so a closed panel or new notes never mean listening again.
 const HEARD = "heard:";
-export const getHeard = async (id) => (await db.get(HEARD + id))[HEARD + id] ?? { cues: [], complete: false, spoken: "" };
+export const getHeard = async (id) => ({ cues: [], complete: false, spoken: "", by: [], ...(await db.get(HEARD + id))[HEARD + id] });
 export const saveHeard = (id, heard) => db.set({ [HEARD + id]: heard });
 
 const cleanCues = (cues) => (Array.isArray(cues) ? cues : []).filter((c) => typeof c?.text === "string").map((c) => ({ t: Number.isFinite(c.t) ? c.t : null, text: c.text }));
@@ -123,7 +133,7 @@ export async function restore(text) {
     if (here.has(id)) continue;
     const savedAt = Number.isNaN(Date.parse(l.savedAt)) ? new Date().toISOString() : new Date(l.savedAt).toISOString();
     const text = (v) => (typeof v === "string" ? v : "");
-    await saveLesson({ id, url: l.url, title: text(l.title) || l.url, program: text(l.program), courseId: text(l.courseId), course: text(l.course) || new URL(l.url).hostname, group: text(l.group), order: Number.isInteger(l.order) ? l.order : null, savedAt, from: text(l.from), heard: l.heard === true, repaired: l.repaired === true, until: text(l.until), worth: text(l.worth), sent: false, text: text(l.text), cues: cleanCues(l.cues), notes: cleanNotes(l.notes), myNotes: text(l.myNotes), ideas: cleanIdeas(l.ideas) });
+    await saveLesson({ id, url: l.url, title: text(l.title) || l.url, program: text(l.program), courseId: text(l.courseId), course: text(l.course) || new URL(l.url).hostname, group: text(l.group), order: Number.isInteger(l.order) ? l.order : null, savedAt, from: text(l.from), heard: l.heard === true, heardBy: cleanHeardBy(l.heardBy), repaired: l.repaired === true, until: text(l.until), worth: text(l.worth), sent: false, text: text(l.text), cues: cleanCues(l.cues), notes: cleanNotes(l.notes), myNotes: text(l.myNotes), ideas: cleanIdeas(l.ideas), asked: cleanAsked(l.asked) });
     here.add(id);
     added++;
   }

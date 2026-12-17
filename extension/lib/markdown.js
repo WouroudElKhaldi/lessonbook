@@ -1,4 +1,4 @@
-import { transcriptText } from "./transcript.js";
+import { transcriptText, writtenBy } from "./transcript.js";
 
 const section = (title, body) => (body ? `## ${title}\n\n${body}\n` : "");
 const bullets = (list) => list.map((x) => `- ${x}`).join("\n");
@@ -25,7 +25,7 @@ export const ideaMarkdown = (i) =>
     .join("\n\n");
 
 /** One lesson, five files: what was said, the long explanation, the short one, study notes, and content ideas. */
-export function lessonFiles({ title, url, course, group, savedAt, notes, myNotes, ideas, cues, text, heard, until, worth }) {
+export function lessonFiles({ title, url, course, group, savedAt, notes, myNotes, ideas, cues, text, heard, heardBy = [], until, worth, asked = [] }) {
   const top = (name) => `# ${title}: ${name}\n\n${[course, group].filter(Boolean).join(" › ")} · ${savedAt.slice(0, 10)} · ${url}\n${until && `\n> Only part of the video: ${until}.\n`}`;
   const { summary, study } = notes;
   const concepts = notes.concepts.map((c) =>
@@ -37,7 +37,7 @@ export function lessonFiles({ title, url, course, group, savedAt, notes, myNotes
   return {
     "1 transcript.md": page(
       top("transcript"),
-      section("What they say in the video", spoken && (heard ? `*Written down by a speech tool, so some words are wrong.*\n\n${spoken}` : spoken)),
+      section("What they say in the video", spoken && (heard ? `*Written down by a speech tool${heardBy.length ? ` ${writtenBy(heardBy)}` : ""}, so some words are wrong.*\n\n${spoken}` : spoken)),
       section("What is written on the page", text.replace(/^## /gm, "### ")),
     ),
     "2 explanation.md": page(
@@ -66,6 +66,7 @@ export function lessonFiles({ title, url, course, group, savedAt, notes, myNotes
       section("Test me", notes.questions.map((q) => `**${q.q}**\n\n${q.a}`).join("\n\n")),
       section("Could interest other people", bullets(study.content.map((x) => `**${x.note}** ${x.use}`))),
       section("What I wrote", myNotes),
+      section("Questions I asked", asked.map((x) => `**${x.q}**${x.time ? ` (${x.time})` : ""}\n\n${x.a}`).join("\n\n")),
     ),
     "5 content ideas.md": page(top("content ideas"), section("Is it worth posting?", worth), section("Ideas", ideas.map(ideaMarkdown).join("\n\n")), !worth && !ideas.length && "No content ideas for this lesson."),
   };

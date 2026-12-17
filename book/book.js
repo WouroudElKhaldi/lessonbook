@@ -216,7 +216,7 @@ function lesson(l) {
       h("div", {}, button(l.read ? "Read. Mark as not read" : "I've read it", () => post("/read", { id: l.id, read: !l.read }), l.read ? "plain" : "main")),
       h("nav", { className: "turn", "aria-label": "Other lessons" }, turn(c.lessons[at - 1], "Before"), turn(c.lessons[at + 1], "Next")),
       h("div", { className: "row small", role: "group", "aria-label": "Export this lesson" }, "Export this lesson:", Object.keys(FORMATS).map((format) => exportButton(l, format))),
-      h("div", { className: "row small" }, h("a", { href: l.url, target: "_blank", rel: "noreferrer" }, "Open the real lesson"), button("Remove", remove, "plain danger")),
+      h("div", { className: "row small" }, !l.url.startsWith("https://lessonbook.invalid/") && h("a", { href: l.url, target: "_blank", rel: "noreferrer" }, "Open the real lesson"), button("Remove", remove, "plain danger")),
     ),
   ];
 }

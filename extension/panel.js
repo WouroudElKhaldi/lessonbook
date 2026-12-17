@@ -1,14 +1,15 @@
 import { call } from "./lib/background-call.js";
 import { BOOK, bookHas, fillBook } from "./lib/book.js";
 import { h } from "./lib/dom.js";
-import { usesGroq } from "./lib/engines.js";
+import { engineFor, GROQ_DAY, GROQ_HOUR, groqUsage, usesGroq } from "./lib/engines.js";
+import { FILE_HOST, fileAddress, fileTitle, isFileLesson, keepFile } from "./lib/file.js";
 import { sendLessons } from "./lib/folder.js";
 import { ideaMarkdown, lessonMarkdown } from "./lib/markdown.js";
-import { needsRepair } from "./lib/notes.js";
+import { askLesson, needsRepair } from "./lib/notes.js";
 import { courseTree, placeLesson } from "./lib/place.js";
 import { readFrame, readMenu, seekVideo } from "./lib/read-page.js";
 import * as store from "./lib/store.js";
-import { clock, isPartial, parseClock, parseTranscript, transcriptText } from "./lib/transcript.js";
+import { clock, isPartial, parseClock, parseTranscript, transcriptText, writtenBy } from "./lib/transcript.js";
 
 const view = document.querySelector("#view");
 const status = document.querySelector("#status");
@@ -26,10 +27,12 @@ const button = (text, onclick, kind = "plain", props = {}) => h("button", { type
 const programOf = (l) => programs.find((p) => p.id === l.program);
 const path = (l) => h("p", { className: "quiet", dir: "auto" }, [programOf(l)?.name, l.course, l.group].filter(Boolean).join(" › "));
 
-function say(text, kind = "") {
+/** `action` is [button text, what it does], for a problem with one clear way out. */
+function say(text, kind = "", action = null) {
   status.textContent = text;
   status.className = kind;
   status.hidden = !text;
+  if (action) status.append(" ", button(action[0], action[1], "main"));
 }
 
 /** Runs something that can fail, and tells what went wrong in the panel. */
@@ -115,8 +118,36 @@ const start = safely(async () => {
     return say("First, add your DeepSeek key here.");
   }
   say("Reading the page", "busy");
-  const page = await readLesson();
-  // a course is only asked about once
+  await placed(await readLesson());
+});
+
+/** A recording on your computer: it's kept in the extension until its words are written down. */
+const fromFile = safely(async (file) => {
+  if (!file) return;
+  if (!(await store.getSettings()).key) {
+    await show("settings");
+    return say("First, add your DeepSeek key here.");
+  }
+  if (!/^(audio|video)\//.test(file.type)) throw new Error("Choose a sound or video file: .mp3, .m4a, .mp4, .webm or .wav.");
+  say("Opening the file", "busy");
+  const url = fileAddress(file);
+  await keepFile(url, file);
+  const duration = await new Promise((done) => {
+    const media = h("video", { preload: "metadata", src: URL.createObjectURL(file) });
+    const end = () => {
+      URL.revokeObjectURL(media.src);
+      done(Number.isFinite(media.duration) ? media.duration : 0);
+    };
+    media.onloadedmetadata = end;
+    media.onerror = end;
+    setTimeout(end, 5000);
+  });
+  await placed({ url, site: FILE_HOST, channel: "My recordings", title: fileTitle(file.name), names: [], modules: [], text: "", cues: [], duration, hasVideo: true, players: [], tabId: null, videoFrame: null, file: true });
+});
+
+/** The page is read: find its program, then go on. A course is only asked about once. */
+async function placed(page) {
+  const settings = await store.getSettings();
   const lessons = await store.allLessons();
   const id = store.lessonId(page.url);
   const { courseId } = placeLesson(page);
@@ -126,14 +157,15 @@ const start = safely(async () => {
   waiting = { page, why: "program", guess };
   say("");
   await show("lesson");
-});
+}
 
 /** The program is known: write the notes, or ask about the video first. */
 const proceed = safely(async (page) => {
   const settings = await store.getSettings();
   const heard = await store.getHeard(store.lessonId(page.url));
-  if (!page.cues.length && heard.complete && heard.spoken) return write({ ...page, cues: heard.cues, heard: true, complete: true });
-  if (!page.cues.length && (page.hasVideo || page.players.length)) waiting = { page, why: "captions", heard, settings };
+  if (!page.cues.length && heard.complete && heard.spoken) return write({ ...page, cues: heard.cues, heard: true, heardBy: heard.by, complete: true });
+  if (page.file) waiting = { page, why: "file", heard, settings };
+  else if (!page.cues.length && (page.hasVideo || page.players.length)) waiting = { page, why: "captions", heard, settings };
   else if (isPartial(page.cues, page.duration)) waiting = { page, why: "part" };
   else return write(page);
   say("");
@@ -169,9 +201,12 @@ async function work(task, state) {
   }
 }
 const write = safely((page) => work({ kind: "write", page }, { note: "Understanding the lesson" }));
-const hearVideo = safely(async (page, options, quick = false) => {
-  await store.saveSettings({ ...(await store.getSettings()), ...options });
-  await work({ kind: "hear", page, options: { ...options, quick } }, { step: "loading" });
+/** `options`: { speed, spoken, audible, engine, quick, file }. What you chose is remembered, the engine for each language. */
+const hearVideo = safely(async (page, options) => {
+  const settings = await store.getSettings();
+  const { speed, spoken, audible, engine } = options;
+  await store.saveSettings({ ...settings, ...(options.file ? {} : { speed, audible }), spoken, engines: { ...settings.engines, [spoken]: engine } });
+  await work({ kind: "hear", page, options }, { step: "loading" });
 });
 
 /** Shows what the hidden page says it's doing. */
@@ -205,7 +240,9 @@ async function finished() {
   const outcome = await store.takeOutcome();
   await call("badge", "");
   await refresh();
-  if (outcome) say(outcome.text, outcome.bad ? "bad" : "");
+  if (!outcome) return;
+  const { retry } = outcome;
+  say(outcome.text, outcome.bad ? "bad" : "", retry && ["Use Groq for this lesson", () => hearVideo(retry.page, retry.options)]);
 }
 
 chrome.runtime.onMessage.addListener((message) => {
@@ -218,6 +255,7 @@ chrome.runtime.onMessage.addListener((message) => {
 const jump = (time) =>
   safely(async () => {
     const seconds = parseClock(time);
+    if (isFileLesson(lesson.url)) return say(`This lesson is a recording on your computer. The moment is ${time}.`);
     const tab = await activeTab();
     let open = "";
     try {
@@ -242,38 +280,72 @@ const LANGUAGES = [["ar", "Arabic + English"], ["en", "English"], ["fr", "French
 const picker = (options, value, props = {}) => h("select", props, options.map(([v, text]) => h("option", { value: v, selected: v === String(value) }, text)));
 const minutes = (seconds) => `${Math.max(1, Math.round(seconds / 60))} min`;
 
+/** "1 h 5 min", "12 min" */
+const span = (seconds) => {
+  const m = Math.round(seconds / 60);
+  return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`;
+};
+
+/** Where Groq's free limit stands, and whether this lesson fits in it. */
+function groqLine(usage, need) {
+  if (!usage) return "";
+  const room = Math.min(GROQ_HOUR - usage.hour, GROQ_DAY - usage.day);
+  const used = `Its free plan takes about ${span(GROQ_HOUR)} of sound an hour and ${span(GROQ_DAY)} a day. You sent ${span(usage.hour)} in the last hour, ${span(usage.day)} today.`;
+  if (!need || need <= room) return used;
+  return `${used} This one needs about ${span(need)}, so I'll pause when the limit is full and go on by myself.`;
+}
+
 function listenForm(page, heard, settings) {
+  const engines = { ...settings.engines };
   const speed = picker(SPEEDS, settings.speed);
   const spoken = picker(LANGUAGES, settings.spoken);
-  const engine = picker(ENGINES, settings.engine);
+  const engine = picker(ENGINES, engineFor(settings.spoken, settings));
   const audible = h("input", { type: "checkbox", checked: settings.audible });
   const left = h("p", { className: "quiet" });
   const where = h("p", { className: "quiet" });
-  const choices = () => ({ speed: speed.value, spoken: spoken.value, audible: audible.checked, engine: engine.value });
-  const go = button("", () => hearVideo(page, choices()));
-  const quick = button("Get the words without playing it", () => hearVideo(page, choices(), true), "main");
+  let usage = null;
+  const choices = () => ({ speed: page.file ? "1" : speed.value, spoken: spoken.value, audible: audible.checked, engine: settings.groqKey ? engine.value : "local", file: Boolean(page.file) });
+  const go = button("", () => hearVideo(page, choices()), page.file ? "main" : "plain");
+  const quick = button("Get the words without playing it", () => hearVideo(page, { ...choices(), quick: true }), "main");
   const count = () => {
     const from = heard.spoken === spoken.value ? (heard.cues.at(-1)?.t ?? 0) : 0;
-    go.textContent = from ? `Continue listening from ${clock(from)}` : "Listen to the video";
+    const rest = page.duration ? Math.max(0, page.duration - from) : 0;
+    if (page.file) go.textContent = from ? `Continue from ${clock(from)}` : "Turn it into words";
+    else go.textContent = from ? `Continue listening from ${clock(from)}` : "Listen to the video";
     where.textContent = usesGroq(choices(), settings)
-      ? "The sound is sent to Groq. A faster speed uses less of its free limit."
+      ? `The sound is sent to Groq.${page.file ? "" : " A faster speed uses less of its free limit."} ${groqLine(usage, rest / Number(choices().speed))}`
       : `It happens on your computer, and the sound isn't sent anywhere. The first time, it downloads a speech tool of about ${spoken.value === "en" ? "80" : "570"} MB.${spoken.value === "en" ? "" : ` Arabic mixed with English often comes out wrong this way: choose x1, or better, ${settings.groqKey ? "choose Groq" : "add a free Groq key in Settings"}.`}`;
-    left.textContent = page.duration ? `About ${minutes((page.duration - from) / Number(speed.value))} at this speed.` : "";
+    left.textContent = rest && !page.file ? `About ${minutes(rest / Number(speed.value))} at this speed.` : "";
   };
   speed.addEventListener("change", count);
-  spoken.addEventListener("change", count);
-  engine.addEventListener("change", count);
+  spoken.addEventListener("change", () => {
+    engine.value = engineFor(spoken.value, { engines }); // each language keeps its own choice
+    count();
+  });
+  engine.addEventListener("change", () => {
+    engines[spoken.value] = engine.value;
+    count();
+  });
   count();
+  if (settings.groqKey) {
+    store
+      .groqUses()
+      .then((uses) => {
+        usage = groqUsage(uses);
+        count();
+      })
+      .catch(() => {});
+  }
   return h(
     "div",
     { className: "stack" },
     h("label", {}, "They speak", spoken),
     settings.groqKey ? h("label", {}, "Turn speech into text", engine) : null,
-    h("p", {}, "The fast way: I read the video's sound directly. It doesn't work on every website."),
-    quick,
-    h("p", {}, "Or I can play it, listen, and write down what the teacher says."),
-    h("label", {}, "Video speed", speed),
-    h("label", { className: "check" }, audible, "Let me hear it too"),
+    !page.file && h("p", {}, "The fast way: I read the video's sound directly. It doesn't work on every website."),
+    !page.file && quick,
+    !page.file && h("p", {}, "Or I can play it, listen, and write down what the teacher says."),
+    !page.file && h("label", {}, "Video speed", speed),
+    !page.file && h("label", { className: "check" }, audible, "Let me hear it too"),
     left,
     go,
     where,
@@ -383,6 +455,21 @@ function questionView({ page, why, heard, settings }) {
   });
   const reached = page.cues.findLast((c) => c.t !== null)?.t ?? 0;
   const noCaptions = why === "captions";
+  if (why === "file") {
+    const cancel = () => {
+      waiting = null;
+      show("lesson");
+    };
+    return h(
+      "section",
+      {},
+      h("h2", {}, "Turn this recording into words"),
+      h("p", { dir: "auto" }, page.title, page.duration ? ` · ${clock(page.duration)}` : ""),
+      listenForm(page, heard, settings),
+      heard?.spoken && heard.cues.length > 0 && button("Write notes from what I already heard", () => write({ ...page, cues: heard.cues, heard: true, heardBy: heard.by })),
+      button("Cancel", cancel),
+    );
+  }
   return h(
     "section",
     {},
@@ -404,7 +491,7 @@ function questionView({ page, why, heard, settings }) {
       ),
     ),
     noCaptions && page.videoFrame !== null && listenForm(page, heard, settings),
-    heard?.spoken && heard.cues.length > 0 && button("Write notes from what I already heard", () => write({ ...page, cues: heard.cues, heard: true })),
+    heard?.spoken && heard.cues.length > 0 && button("Write notes from what I already heard", () => write({ ...page, cues: heard.cues, heard: true, heardBy: heard.by })),
     h("div", { className: "row" }, button("Try again", start), button(noCaptions ? "Use only the page's text" : "Continue with this part", () => write(page))),
     h(
       "details",
@@ -473,9 +560,60 @@ function repairOffer(l) {
   return h(
     "div",
     { className: "stack" },
-    h("p", { className: "quiet" }, "A speech tool wrote this down, and it misheard words. I can correct them with DeepSeek, and write the notes again. Your own notes and ideas stay."),
+    h("p", { className: "quiet" }, `A speech tool wrote this down${l.heardBy.length ? ` ${writtenBy(l.heardBy)}` : ""}, and it misheard words. I can correct them with DeepSeek, and write the notes again. Your own notes and ideas stay.`),
     button("Correct this lesson", () => repair([l.id]), "main", { disabled: Boolean(job) }),
     button("Correct every lesson like this", all, "plain", { disabled: Boolean(job) }),
+  );
+}
+
+/** Questions about the lesson, answered from its own words. Short enough to run here, without the hidden page. */
+function askView(l) {
+  const question = h("textarea", { "aria-label": "Your question", dir: "auto", rows: 2, placeholder: "What did they mean by…? How is this different from…?" });
+  const go = button(
+    "Ask",
+    safely(async () => {
+      const q = question.value.trim();
+      if (!q) throw new Error("Write your question first.");
+      const settings = await store.getSettings();
+      if (!settings.key) throw new Error("Add your DeepSeek key in Settings first.");
+      go.disabled = true;
+      say("Looking for the answer in the lesson", "busy");
+      try {
+        const answer = await askLesson({ lesson: l, program: programOf(l), settings, question: q });
+        const now = await store.getLesson(l.id); // you may have changed it in the meantime
+        await store.saveLesson({ ...now, asked: [...now.asked, answer], sent: false });
+        Object.assign(l, { asked: [...now.asked, answer] });
+        say("");
+        await show();
+      } finally {
+        go.disabled = false;
+      }
+    }),
+    "main",
+  );
+  const remove = (x) =>
+    safely(async () => {
+      const now = await store.getLesson(l.id);
+      await store.saveLesson({ ...now, asked: now.asked.filter((y) => y.q !== x.q || y.a !== x.a), sent: false });
+      l.asked = l.asked.filter((y) => y !== x);
+      await show();
+    });
+  return part(
+    "Ask this lesson",
+    true,
+    ...[...l.asked].reverse().map((x) =>
+      h(
+        "article",
+        { className: "concept" },
+        h("header", {}, h("h3", { dir: "auto" }, x.q), x.time && button(x.time, jump(x.time), "time", { title: "Go to this moment in the video" })),
+        !x.inLesson && h("span", { className: "label" }, "Not in the lesson"),
+        ...x.a.split(/\n\s*\n/).map(prose),
+        h("div", { className: "row" }, button("Remove", remove(x), "plain danger")),
+      ),
+    ),
+    question,
+    go,
+    h("p", { className: "quiet" }, "I answer from what the teacher said, with the minute. Your question and the lesson's text go to DeepSeek."),
   );
 }
 
@@ -502,6 +640,8 @@ function lessonView() {
     show("lesson");
   };
   const take = listening ? button("Back to listening", back, "main") : job ? button("Stop", stop) : button("Take notes from this page", start, "main");
+  const picked = h("input", { type: "file", accept: "audio/*,video/*", hidden: true, "aria-label": "A recording", onchange: (e) => fromFile(e.target.files[0]) });
+  const recording = !job && h("div", {}, picked, button("Use a recording from my computer", () => picked.click()));
   if (!lesson) {
     return [
       h(
@@ -510,6 +650,8 @@ function lessonView() {
         h("h1", {}, "What did this lesson teach you?"),
         h("p", {}, "Open a lesson, then press the button. You get a short summary, every concept in full, study notes, the transcript, and your own ways to tell it."),
         take,
+        recording,
+        !job && h("p", { className: "quiet" }, "A recording works too: a Zoom call, a downloaded video, a voice memo. It stays on your computer."),
       ),
     ];
   }
@@ -530,14 +672,22 @@ function lessonView() {
     await show("courses");
   };
 
+  const aFile = isFileLesson(shownLesson.url);
+  const by = writtenBy(shownLesson.heardBy);
   return [
-    take,
+    h("div", { className: "row" }, take, recording),
     h(
       "header",
       { className: "stack" },
       path(shownLesson),
       h("h1", { className: "selected", dir: "auto" }, shownLesson.title, h("i"), h("i"), h("i"), h("i")),
-      h("p", { className: "quiet" }, `Made from ${shownLesson.from}. `, h("a", { href: shownLesson.url, target: "_blank", rel: "noreferrer" }, "Open the lesson")),
+      h(
+        "p",
+        { className: "quiet" },
+        aFile ? "Made from a recording on your computer" : `Made from ${shownLesson.from}`,
+        by ? `, written down ${by}. ` : ". ",
+        !aFile && h("a", { href: shownLesson.url, target: "_blank", rel: "noreferrer" }, "Open the lesson"),
+      ),
       button("Read it in my book", openBook(`#lesson/${encodeURIComponent(shownLesson.id)}`)),
       h(
         "details",
@@ -601,6 +751,7 @@ function lessonView() {
         part("What they say in the video", shownLesson.cues.length, prose(transcriptText(shownLesson.cues))),
         part("What is written on the page", shownLesson.text, prose(shownLesson.text)),
       ),
+    askView(shownLesson),
     part(
       "What I think",
       true,
@@ -619,6 +770,7 @@ function lessonView() {
       button("Copy everything", copy(() => lessonMarkdown(shownLesson))),
       button("Download", () => download(`${shownLesson.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80)}.md`, lessonMarkdown(shownLesson), "text/markdown")),
       shownLesson.heard &&
+        !aFile &&
         button(
           "Listen again",
           safely(async () => {

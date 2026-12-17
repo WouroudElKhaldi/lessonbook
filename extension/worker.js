@@ -33,6 +33,8 @@ async function run({ kind, ...input }) {
     const stopped = e.name === "AbortError";
     if (!stopped) console.error(e);
     outcome = stopped ? { text: kind === "hear" ? "Stopped. What I heard is saved." : "Stopped.", bad: false, stopped } : { text: e.message || "Something went wrong.", bad: true };
+    // the same job again, with what the problem asks to change: the panel offers it as one button
+    if (e.retry && kind === "hear") outcome.retry = { page: input.page, options: { ...input.options, ...e.retry } };
   }
   await call("awake", false).catch(() => {});
   await call("badge", outcome.bad ? "!" : outcome.stopped ? "" : "✓", outcome.bad).catch(() => {});

@@ -1,18 +1,18 @@
 // Two ways to turn speech into text. Both have `ready()`, `hear(audio)` and `stop()`, and `longest` in seconds.
-import { sentences, wav } from "./sound.js";
+import { RATE, sentences, wav } from "./sound.js";
 
 /** Whisper inside the browser: private and free. */
 export function localEngine({ language, onLoading }) {
   const worker = new Worker(new URL("./listen-worker.js", import.meta.url), { type: "module" });
   const jobs = new Map();
   let next = 0;
-  const failAll = (message) => {
-    for (const job of jobs.values()) job.reject(new Error(message));
+  const failAll = (message, gpu = false) => {
+    for (const job of jobs.values()) job.reject(Object.assign(new Error(message), { gpu }));
     jobs.clear();
   };
   worker.onmessage = ({ data }) => {
     if (data.type === "loading") return onLoading(data);
-    if (data.type === "failed") return failAll(`The speech tool stopped: ${data.message}`);
+    if (data.type === "failed") return failAll(`The speech tool stopped: ${data.message}`, data.code === "gpu");
     jobs.get(data.id)?.resolve(data.segments);
     jobs.delete(data.id);
   };
@@ -30,10 +30,25 @@ export function localEngine({ language, onLoading }) {
 /** Groq only if you added a key and chose it on the listen screen. Otherwise it stays on your computer. */
 export const usesGroq = (options, settings) => Boolean(settings.groqKey) && options.engine !== "local";
 
+/** What you chose for each language. English is easy enough for any computer, the others are better on Groq. */
+export const DEFAULT_ENGINES = { en: "local", ar: "groq", fr: "groq" };
+export const engineFor = (spoken, settings) => settings.engines?.[spoken] ?? DEFAULT_ENGINES[spoken] ?? "groq";
+
+// The free plan's limits for Whisper, as Groq's own page gave them in December 2026. Your account's page has the real ones.
+export const GROQ_HOUR = 7200;
+export const GROQ_DAY = 28_800;
+export const GROQ_LEAST = 10; // Groq counts at least 10 seconds for each piece of sound
+
+/** How much sound went to Groq in the last hour and the last day, in seconds. `uses` are [time in ms, seconds]. */
+export function groqUsage(uses, now = Date.now()) {
+  const since = (ms) => uses.filter(([t]) => now - t < ms).reduce((n, [, s]) => n + s, 0);
+  return { hour: since(3_600_000), day: since(86_400_000) };
+}
+
 const GROQ = "https://api.groq.com/openai/v1/audio/transcriptions";
 
 /** The full-size Whisper on Groq's computers: faster, and better with mixed languages. The sound is sent to Groq. */
-export function groqEngine({ key, language, hint, patience = 3700, onWait = () => {}, fetchImpl = (...args) => fetch(...args), wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export function groqEngine({ key, language, hint, patience = 3700, onWait = () => {}, onUsed = () => {}, fetchImpl = (...args) => fetch(...args), wait = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const stopped = new AbortController();
   let queue = Promise.resolve(); // one at a time: the free plan counts requests per minute
 
@@ -50,7 +65,10 @@ export function groqEngine({ key, language, hint, patience = 3700, onWait = () =
       await wait(3000);
       return request(audio, true);
     }
-    if (res.ok) return realSpeech((await res.json()).segments);
+    if (res.ok) {
+      onUsed(Math.max(GROQ_LEAST, audio.length / RATE));
+      return realSpeech((await res.json()).segments);
+    }
     if (res.status === 401) throw new Error("Groq didn't accept your key. Check it in Settings.");
     const pause = Number(res.headers.get("retry-after")) || 5;
     // the free plan counts sound per hour: wait for it, as often as needed

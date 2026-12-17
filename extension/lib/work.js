@@ -9,6 +9,7 @@ import { findIdeas, needsRepair, repairCues, takeNotes } from "./notes.js";
 import { placeLesson } from "./place.js";
 import { mergeCues } from "./sound.js";
 import * as store from "./store.js";
+import { readFile } from "./file.js";
 import { readSound } from "./stream.js";
 import { clock, isPartial } from "./transcript.js";
 
@@ -72,6 +73,7 @@ export async function write({ page, signal, on }) {
     from: [page.cues.length && "the video's words", page.text && "the page's text"].filter(Boolean).join(" and "),
     notes,
     heard: Boolean(page.heard),
+    heardBy: page.heard ? store.cleanHeardBy(page.heardBy) : [],
     until,
     cues,
     repaired: mistaken,
@@ -124,17 +126,27 @@ export async function hear({ page, options, signal, on }) {
   const id = store.lessonId(page.url);
   const settings = await store.getSettings();
   const before = await store.getHeard(id);
-  let cues = before.spoken === options.spoken ? before.cues : []; // words heard in the wrong language are no use
+  const same = before.spoken === options.spoken;
+  let cues = same ? before.cues : []; // words heard in the wrong language are no use
+  const onGroq = usesGroq(options, settings);
+  const by = store.cleanHeardBy([...(same ? before.by : []), onGroq ? "groq" : "local"]);
   let saving = Promise.resolve();
   const keep = (complete) => {
-    const heard = { cues, complete, spoken: options.spoken };
+    const heard = { cues, complete, spoken: options.spoken, by };
     saving = saving.then(() => store.saveHeard(id, heard));
     return saving;
   };
-  const engine = usesGroq(options, settings)
-    ? groqEngine({ key: settings.groqKey, language: options.spoken, hint: options.spoken === "ar" ? arabicHint(pageWords(placeLesson(page).title, page.text)) : "", onWait: (s) => on.state({ wait: s > 20 ? Math.ceil(s / 60) : 0 }) })
+  const engine = onGroq
+    ? groqEngine({
+        key: settings.groqKey,
+        language: options.spoken,
+        hint: options.spoken === "ar" ? arabicHint(pageWords(placeLesson(page).title, page.text)) : "",
+        onWait: (s) => on.state({ wait: s > 20 ? Math.ceil(s / 60) : 0 }),
+        onUsed: (s) => store.addGroqUse(s).catch(console.error),
+      })
     : localEngine({ language: options.spoken, onLoading: ({ loaded, total }) => on.state({ step: "loading", loaded, total }) });
-  const result = await (options.quick ? readSound : listen)({
+  const how = options.file ? readFile : options.quick ? readSound : listen;
+  const result = await how({
     tabId: page.tabId,
     frameId: page.videoFrame,
     from: cues.at(-1)?.t ?? 0,
@@ -152,13 +164,19 @@ export async function hear({ page, options, signal, on }) {
       keep(false).catch(console.error);
     },
     onState: on.state,
+  }).catch((e) => {
+    if (!e.gpu) throw e;
+    // the big speech model needs a graphics chip this computer doesn't have: Groq can do it, if you agree
+    throw Object.assign(new Error(`This computer's graphics chip can't turn this language into text. ${settings.groqKey ? "Groq can: the sound would be sent to Groq." : "Add a free Groq key in Settings, then listen again: Groq does it on its own computers."}`), {
+      retry: settings.groqKey ? { engine: "groq" } : null,
+    });
   });
   await keep(result.complete);
-  if (!cues.length) throw new Error("I didn't hear anyone speak. Check that the video has sound, then try again.");
+  if (!cues.length) throw new Error(options.file ? "I didn't hear anyone speak in this file. Check that it has sound." : "I didn't hear anyone speak. Check that the video has sound, then try again.");
   const { complete, why } = result;
   if (!complete && why !== "you") {
     const reason = why === "sound" ? "Chrome stopped giving me the sound" : "the lesson's tab was closed or changed";
     throw new Error(`I only reached ${clock(result.t)}${result.duration ? ` of ${clock(result.duration)}` : ""}, because ${reason}. What I heard is saved. Open the lesson again, click the Lessonbook icon, then “Take notes from this page” to continue.`);
   }
-  return write({ page: { ...page, cues, heard: true, complete }, signal, on });
+  return write({ page: { ...page, cues, heard: true, heardBy: by, complete }, signal, on });
 }

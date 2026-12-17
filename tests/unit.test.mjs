@@ -7,13 +7,45 @@ import { test } from "node:test";
 import { bookServer, openShelf } from "../book/server.mjs";
 import { inMyOrder } from "../book/sort.js";
 import { askJson } from "../extension/lib/ai.js";
-import { groqEngine, pageWords, realSpeech } from "../extension/lib/engines.js";
+import { engineFor, GROQ_LEAST, groqEngine, groqUsage, pageWords, realSpeech, usesGroq } from "../extension/lib/engines.js";
+import { fileAddress, fileTitle, isFileLesson } from "../extension/lib/file.js";
 import { lessonFiles, lessonMarkdown } from "../extension/lib/markdown.js";
-import { cleanIdeas, cleanNotes, findIdeas, mergeConcepts, repairCues, takeNotes } from "../extension/lib/notes.js";
+import { askLesson, cleanAsked, cleanIdeas, cleanNotes, findIdeas, mergeConcepts, repairCues, takeNotes } from "../extension/lib/notes.js";
 import { courseTree, placeLesson, realName, slugs, tidyCourse } from "../extension/lib/place.js";
 import { mergeCues, quietPoint, RATE, Recorder, sentences, unloop, videoTime } from "../extension/lib/sound.js";
 import { readPlaylist, tsSound } from "../extension/lib/stream.js";
-import { clock, isPartial, parseClock, parseTranscript, splitText, transcriptText } from "../extension/lib/transcript.js";
+import { clock, isPartial, parseClock, parseTranscript, splitText, transcriptText, writtenBy } from "../extension/lib/transcript.js";
+
+test("each language keeps its own way to turn speech into text", () => {
+  assert.equal(engineFor("en", { engines: {} }), "local");
+  assert.equal(engineFor("ar", { engines: {} }), "groq");
+  assert.equal(engineFor("ar", { engines: { ar: "local" } }), "local");
+  assert.equal(usesGroq({ engine: "groq" }, { groqKey: "" }), false, "no key, no Groq");
+  assert.equal(usesGroq({ engine: "local" }, { groqKey: "k" }), false);
+  assert.equal(usesGroq({ engine: "groq" }, { groqKey: "k" }), true);
+  assert.equal(writtenBy(["groq", "local"]), "on Groq and on your computer");
+  assert.equal(writtenBy([]), "");
+});
+
+test("Groq's free limit: what went there in the last hour and day", async () => {
+  const now = 100 * 86_400_000;
+  const uses = [[now - 90_000_000, 500], [now - 7_200_000, 300], [now - 60_000, 40]];
+  assert.deepEqual(groqUsage(uses, now), { hour: 40, day: 340 });
+  const used = [];
+  const engine = groqEngine({ key: "k", language: "ar", hint: "", onUsed: (s) => used.push(s), fetchImpl: async () => new Response(JSON.stringify({ segments: [] })) });
+  await engine.hear(new Float32Array(RATE * 2));
+  await engine.hear(new Float32Array(RATE * 30));
+  assert.deepEqual(used, [GROQ_LEAST, 30]);
+});
+
+test("a recording gets an address that never opens, the same for the same file", () => {
+  const url = fileAddress({ name: "Zoom call #3.mp4", size: 1234 });
+  assert.equal(url, fileAddress({ name: "Zoom call #3.mp4", size: 1234 }));
+  assert.ok(isFileLesson(url));
+  assert.ok(!isFileLesson("https://site.dev/courses/a"));
+  assert.equal(fileTitle("week_2-pricing.m4a"), "week 2 pricing");
+  assert.equal(placeLesson({ url, site: "lessonbook.invalid", channel: "My recordings", title: "Zoom call" }).course, "My recordings");
+});
 
 test("course and lesson come from the address", () => {
   const at = (path) => slugs(`https://site.dev${path}`);
@@ -356,4 +388,17 @@ test("the book answers only itself and the extension, and gives only its own fil
   for (const path of ["/extension/my-voice.txt", "/my-lessons/a.json", "/package.json", "/book/../package.json", "/extension/lib/..%2f..%2fpackage.json", "/.git/config"]) assert.equal(await ask(path), 404, path);
   server.close();
   rmSync(dir, { recursive: true });
+});
+
+test("a question is answered from the lesson, at a minute that exists", async () => {
+  const lesson = { title: "Small steps", notes: cleanNotes({ concepts: [{ name: "Size", explanation: "Small." }] }), cues: [{ t: 15, text: "a walker" }, { t: 70, text: "every day" }], text: "page", asked: [{ q: "Before?", a: "Yes." }] };
+  let sent = "";
+  const ask = async ({ user }) => {
+    sent = user;
+    return { answer: "Because it survives bad days.", time: "1:13", inLesson: true };
+  };
+  const answer = await askLesson({ lesson, settings: { key: "k", model: "m", lang: "English" }, question: "Why small?", ask });
+  assert.deepEqual(answer, { q: "Why small?", a: "Because it survives bad days.", time: "1:10", inLesson: true });
+  assert.ok(sent.includes("[0:15] a walker") && sent.includes("Question: Why small?") && sent.includes("- Before?"));
+  assert.deepEqual(cleanAsked([{ q: "x", a: "y", time: "soon", inLesson: false }, { q: "no answer" }]), [{ q: "x", a: "y", time: "", inLesson: false }]);
 });

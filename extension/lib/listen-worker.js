@@ -19,7 +19,7 @@ async function load(language) {
   const [name, options] = language === "en" ? SMALL : LARGE;
   if (options.device === "webgpu") {
     const gpu = await navigator.gpu?.requestAdapter();
-    if (!gpu?.features.has("shader-f16")) throw new Error("this computer's graphics chip can't run it. Add a Groq key in Settings to listen to this language.");
+    if (!gpu?.features.has("shader-f16")) throw Object.assign(new Error("this computer's graphics chip can't run it for this language."), { code: "gpu" });
   }
   return pipeline("automatic-speech-recognition", name, {
     ...options,
@@ -42,6 +42,6 @@ self.onmessage = async ({ data: { id, audio, language } }) => {
     postMessage({ type: "heard", id, segments: sentences(chunks, seconds) });
   } catch (e) {
     model = null; // the next try starts clean, for example after the internet came back
-    postMessage({ type: "failed", message: String(e?.message || e) });
+    postMessage({ type: "failed", message: String(e?.message || e), code: e?.code ?? "" });
   }
 };

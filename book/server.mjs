@@ -7,7 +7,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { cleanIdeas, cleanNotes } from "../extension/lib/notes.js";
+import { cleanAsked, cleanIdeas, cleanNotes } from "../extension/lib/notes.js";
 
 const PORT = Number(process.env.BOOK_PORT ?? 4950); // the extension only knows 4950, the tests use another one
 const HERE = `http://127.0.0.1:${PORT}`;
@@ -32,9 +32,11 @@ function readLesson(l) {
     program: { id: text(l.program?.id), name: text(l.program?.name), about: text(l.program?.about) },
     order: Number.isInteger(l.order) ? l.order : null,
     heard: l.heard === true,
+    heardBy: (Array.isArray(l.heardBy) ? l.heardBy : []).filter((x) => x === "groq" || x === "local"),
     cues: (Array.isArray(l.cues) ? l.cues : []).filter((c) => typeof c?.text === "string").map((c) => ({ t: Number.isFinite(c.t) ? c.t : null, text: c.text })),
     notes: cleanNotes(l.notes),
     ideas: cleanIdeas(l.ideas),
+    asked: cleanAsked(l.asked),
   };
 }
 

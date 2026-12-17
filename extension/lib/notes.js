@@ -1,6 +1,6 @@
 import { askJson } from "./ai.js";
 import { pageTitles, pageWords } from "./engines.js";
-import { about, ideasMessage, ideasPrompt, overviewPrompt, partMessage, partPrompt, repairMessage, repairPrompt, studyPrompt } from "./prompts.js";
+import { about, askMessage, askPrompt, ideasMessage, ideasPrompt, overviewPrompt, partMessage, partPrompt, repairMessage, repairPrompt, studyPrompt } from "./prompts.js";
 import { clock, parseClock, splitText, transcriptText } from "./transcript.js";
 
 // What comes back from an AI (or from a backup file) can have any shape, so everything passes through here.
@@ -37,6 +37,10 @@ export const cleanNotes = (n) => ({
     content: shape(n?.study?.content, ["note", "use"], ["note"]),
   },
 });
+
+/** The questions you asked about a lesson, with their answers. */
+export const cleanAsked = (asked) =>
+  shape(asked, ["q", "a", "time"], ["q", "a"]).map((x, i) => ({ ...x, time: parseClock(x.time) === null ? "" : x.time, inLesson: list(asked).filter((y) => str(y?.q) && str(y?.a))[i].inLesson !== false }));
 
 export const cleanIdeas = (ideas) =>
   shape(ideas, ["topic", "series", "part", "theirWay", "myWay", "why", "hook", "format", "check"], ["topic", "myWay"]).map((idea, i) => ({
@@ -151,4 +155,13 @@ export async function findIdeas({ lesson, program, settings, signal, ask = askJs
   const reason = str(answer.reason);
   if (!ideas.length && !reason) throw new Error("No ideas came back this time. Try again.");
   return { ideas, worth: reason }; // no ideas at all is a possible answer
+}
+
+/** Answers a question from the lesson's own words, with the minute where it's said. */
+export async function askLesson({ lesson, program, settings, question, signal, ask = askJson }) {
+  const { key, model, lang } = settings;
+  const answer = await ask({ key, model, signal, system: askPrompt(lang), user: askMessage({ ...lesson, program, asked: lesson.asked ?? [], question }) });
+  const a = str(answer.answer);
+  if (!a) throw new Error("No answer came back this time. Ask again.");
+  return { q: question, a, time: realTime(str(answer.time), lesson.cues), inLesson: answer.inLesson !== false };
 }

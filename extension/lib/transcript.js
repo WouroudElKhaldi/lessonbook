@@ -52,6 +52,12 @@ export function transcriptText(cues, every = 20) {
   return lines.join("\n");
 }
 
+/** Who turned the speech into text: "on Groq", "on your computer", or both. "" for captions. */
+export function writtenBy(by = []) {
+  const names = { groq: "on Groq", local: "on your computer" };
+  return by.map((b) => names[b]).filter(Boolean).join(" and ");
+}
+
 /** Some players only load the captions of the part you watched. A quiet minute at the end is normal. */
 export function isPartial(cues, duration) {
   const last = cues.findLast((c) => c.t !== null);
