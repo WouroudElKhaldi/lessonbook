@@ -240,7 +240,7 @@ test("the page's technical words become a short list", () => {
 test("Groq: sends a real sound file, waits out the free limit by itself, explains a longer one", async () => {
   const sound = new Float32Array(RATE).fill(0.1);
   const limit = (seconds) => new Response("", { status: 429, headers: { "retry-after": String(seconds) } });
-  const ok = new Response(JSON.stringify({ segments: [{ start: 0, end: 1, text: "start up" }] }));
+  const ok = () => new Response(JSON.stringify({ segments: [{ start: 0, end: 1, text: "start up" }] }));
   const run = (replies, waits = []) => {
     const sent = [];
     const fetchImpl = async (_, { body }) => {
@@ -250,10 +250,10 @@ test("Groq: sends a real sound file, waits out the free limit by itself, explain
     const engine = groqEngine({ key: "k", language: "ar", hint: "h", wait: async (ms) => waits.push(ms), fetchImpl });
     return { result: engine.hear(sound), sent, waits };
   };
-  const first = run([limit(7), ok]);
+  const first = run([limit(7), ok()]);
   assert.deepEqual(await first.result, [{ at: 0, text: "start up" }]);
   assert.deepEqual(first.waits, [9000]);
-  const hour = run([limit(600), limit(1200), ok]);
+  const hour = run([limit(600), limit(1200), ok()]);
   assert.deepEqual(await hour.result, [{ at: 0, text: "start up" }]);
   assert.deepEqual(hour.waits, [602_000, 1_202_000]);
   const file = new DataView(await first.sent[0].get("file").arrayBuffer());
