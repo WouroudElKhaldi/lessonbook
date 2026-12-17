@@ -1,9 +1,9 @@
 // The hidden page where the work happens, one lesson at a time. The panel only shows what it says.
 import { call } from "./lib/background-call.js";
 import { saveOutcome } from "./lib/store.js";
-import { hear, moreIdeas, repair, write } from "./lib/work.js";
+import { course, hear, moreIdeas, repair, write } from "./lib/work.js";
 
-const JOBS = { hear, write, ideas: moreIdeas, repair };
+const JOBS = { hear, write, ideas: moreIdeas, repair, course };
 let job = null;
 let closing = 0;
 

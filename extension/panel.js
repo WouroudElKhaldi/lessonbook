@@ -4,7 +4,7 @@ import { h } from "./lib/dom.js";
 import { engineFor, GROQ_DAY, GROQ_HOUR, groqUsage, usesGroq } from "./lib/engines.js";
 import { FILE_HOST, fileAddress, fileTitle, isFileLesson, keepFile } from "./lib/file.js";
 import { sendLessons } from "./lib/folder.js";
-import { ideaMarkdown, lessonMarkdown } from "./lib/markdown.js";
+import { courseMarkdown, ideaMarkdown, lessonMarkdown } from "./lib/markdown.js";
 import { askLesson, needsRepair } from "./lib/notes.js";
 import { courseTree, placeLesson } from "./lib/place.js";
 import { readFrame, readMenu, seekVideo } from "./lib/read-page.js";
@@ -824,13 +824,45 @@ const lessonButton = (l) =>
     l.ideas.length > 0 && h("span", {}, l.ideas.length === 1 ? "1 idea" : `${l.ideas.length} ideas`),
   );
 
-const courseView = (c) =>
-  h(
+/** What ties a course's lessons together. Written from their notes, on request. */
+function courseNotesView(key, entry, count) {
+  const write = () => work({ kind: "course", key }, { note: "Reading the whole course" });
+  const ask = count > 1 && button(entry ? "Write the course notes again" : "Notes on the whole course", safely(write), entry ? "plain" : "main", { disabled: Boolean(job) });
+  if (!entry) return h("div", { className: "group" }, ask);
+  const n = entry.notes;
+  return h(
+    "details",
+    { className: "fold" },
+    h("summary", {}, "Notes on the whole course", h("span", {}, entry.savedAt.slice(0, 10))),
+    h(
+      "div",
+      { className: "inside" },
+      ...n.overview.split(/\n\s*\n/).map(prose),
+      part("Ideas that run through it", n.threads.length, ...n.threads.map((t) => h("div", {}, h("h3", { dir: "auto" }, t.idea), t.lessons.length > 0 && h("p", { className: "quiet", dir: "auto" }, t.lessons.join(" → ")), prose(t.how)))),
+      part("How the lessons connect", n.connections.length, points(n.connections.map((x) => h("span", {}, pair(`${x.from} → ${x.to}.`, x.link))))),
+      part("What the course leaves out", n.gaps.length, points(n.gaps.map((x) => h("span", {}, pair(x.topic, x.why))))),
+      part("Test me on the whole course", n.questions.length, ...n.questions.map((q) => h("details", {}, h("summary", { dir: "auto" }, q.q), prose(q.a)))),
+      h(
+        "div",
+        { className: "row" },
+        button("Copy", copy(() => courseMarkdown(entry))),
+        button("Download", () => download(`${entry.name.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80)} - course.md`, courseMarkdown(entry), "text/markdown")),
+        ask,
+      ),
+    ),
+  );
+}
+
+const courseView = (c, notes) => {
+  const key = store.courseKey(c.groups[0].lessons[0]);
+  return h(
     "details",
     { className: "course", open: true },
     h("summary", { dir: "auto" }, c.name, " ", h("span", {}, c.count === 1 ? "1 lesson" : `${c.count} lessons`)),
     c.groups.map((g) => h("div", { className: "group" }, g.name && h("h3", { dir: "auto" }, g.name), g.lessons.map(lessonButton))),
+    courseNotesView(key, notes.get(key), c.count),
   );
+};
 
 async function coursesView() {
   const lessons = await store.allLessons();
@@ -838,11 +870,12 @@ async function coursesView() {
     return [h("section", {}, h("h1", {}, "No lessons yet"), h("p", {}, "The lessons you take notes from are sorted here by program, then by course."))];
   }
   const tree = h("div", { className: "stack" });
+  const notes = new Map((await store.allCourseNotes()).map((c) => [c.key, c]));
   const draw = (query) => {
     const found = lessons.filter((l) => JSON.stringify([l.title, l.course, l.group, l.myNotes, l.notes]).toLowerCase().includes(query));
     const groups = [...programs, { id: "", name: "No program yet" }].map((p) => [p, found.filter((l) => (programOf(l)?.id ?? "") === p.id)]).filter(([, list]) => list.length);
     tree.replaceChildren(
-      ...groups.map(([p, list]) => h("section", { className: "program" }, h("div", {}, h("h2", { dir: "auto" }, p.name), p.about && h("p", { className: "quiet", dir: "auto" }, p.about)), ...courseTree(list).map(courseView))),
+      ...groups.map(([p, list]) => h("section", { className: "program" }, h("div", {}, h("h2", { dir: "auto" }, p.name), p.about && h("p", { className: "quiet", dir: "auto" }, p.about)), ...courseTree(list).map((c) => courseView(c, notes)))),
       ...(found.length ? [] : [h("p", {}, "Nothing found. Try another word.")]),
     );
   };

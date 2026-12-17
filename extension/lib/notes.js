@@ -1,6 +1,6 @@
 import { askJson } from "./ai.js";
 import { pageTitles, pageWords } from "./engines.js";
-import { about, askMessage, askPrompt, ideasMessage, ideasPrompt, overviewPrompt, partMessage, partPrompt, repairMessage, repairPrompt, studyPrompt } from "./prompts.js";
+import { about, askMessage, askPrompt, courseMessage, coursePrompt, ideasMessage, ideasPrompt, overviewPrompt, partMessage, partPrompt, repairMessage, repairPrompt, studyPrompt } from "./prompts.js";
 import { clock, parseClock, splitText, transcriptText } from "./transcript.js";
 
 // What comes back from an AI (or from a backup file) can have any shape, so everything passes through here.
@@ -170,4 +170,22 @@ export async function askLesson({ lesson, program, settings, question, signal, a
   const a = str(answer.answer);
   if (!a) throw new Error("No answer came back this time. Ask again.");
   return { q: question, a, time: realTime(str(answer.time), lesson.cues), inLesson: answer.inLesson !== false };
+}
+
+export const cleanCourseNotes = (n) => ({
+  overview: str(n?.overview),
+  threads: shape(n?.threads, ["idea", "how"], ["idea"]).map((t, i) => ({ ...t, lessons: list(list(n.threads).filter((x) => str(x?.idea))[i].lessons).map(str).filter(Boolean) })),
+  connections: shape(n?.connections, ["from", "to", "link"], ["from", "to", "link"]),
+  gaps: shape(n?.gaps, ["topic", "why"], ["topic"]),
+  questions: shape(n?.questions, ["q", "a"], ["q", "a"]),
+});
+
+/** One look at all the lessons of a course, in order: what ties them together, and what's missing. */
+export async function courseNotes({ name, program, lessons, settings, signal, ask = askJson }) {
+  const { key, model, lang } = settings;
+  const ready = lessons.filter((l) => l.notes.summary.oneLine);
+  if (ready.length < 2) throw new Error("A course needs at least two lessons with notes for this.");
+  const notes = cleanCourseNotes(await ask({ key, model, signal, system: coursePrompt(lang), user: courseMessage({ name, program, lessons: ready }) }));
+  if (!notes.overview) throw new Error("The course notes came back empty. Try again.");
+  return notes;
 }

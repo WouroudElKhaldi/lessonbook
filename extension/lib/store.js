@@ -1,6 +1,6 @@
 // Everything stays in this browser: chrome.storage.local, one entry per lesson.
 import { call } from "./background-call.js";
-import { cleanAsked, cleanIdeas, cleanNotes } from "./notes.js";
+import { cleanAsked, cleanCourseNotes, cleanIdeas, cleanNotes } from "./notes.js";
 import { tidyCourse } from "./place.js";
 
 const PREFIX = "lesson:";
@@ -100,6 +100,17 @@ export async function allLessons() {
     .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
+// Notes on a whole course, under the same key as in courseTree: its courseId, or "name:" and its name.
+const COURSE = "course:";
+export const courseKey = (l) => l.courseId || `name:${l.course}`;
+export const getCourseNotes = async (key) => (await db.get(COURSE + key))[COURSE + key] ?? null;
+export const saveCourseNotes = (entry) => db.set({ [COURSE + entry.key]: entry });
+export async function allCourseNotes() {
+  return Object.entries(await db.get(null))
+    .filter(([k]) => k.startsWith(COURSE))
+    .map(([, v]) => v);
+}
+
 // What Lessonbook heard in a video is kept, so a closed panel or new notes never mean listening again.
 const HEARD = "heard:";
 export const getHeard = async (id) => ({ cues: [], complete: false, spoken: "", by: [], ...(await db.get(HEARD + id))[HEARD + id] });
@@ -109,11 +120,11 @@ const cleanCues = (cues) => (Array.isArray(cues) ? cues : []).filter((c) => type
 
 /** Every lesson, and everything heard in videos. Your keys, programs and settings stay. */
 export async function deleteAllLessons() {
-  const keys = Object.keys(await db.get(null)).filter((k) => k.startsWith(PREFIX) || k.startsWith(HEARD));
+  const keys = Object.keys(await db.get(null)).filter((k) => k.startsWith(PREFIX) || k.startsWith(HEARD) || k.startsWith(COURSE));
   await db.remove(keys);
 }
 
-export const backup = async () => JSON.stringify({ app: "lessonbook", version: 1, programs: (await getSettings()).programs, lessons: await allLessons() }, null, 2);
+export const backup = async () => JSON.stringify({ app: "lessonbook", version: 1, programs: (await getSettings()).programs, lessons: await allLessons(), courses: await allCourseNotes() }, null, 2);
 
 /** Adds the lessons of a backup. A lesson that's already here stays as it is, so restoring can't erase newer work. */
 export async function restore(text) {
@@ -125,6 +136,9 @@ export async function restore(text) {
   const settings = await getSettings();
   const missing = cleanPrograms(data.programs).filter((p) => !settings.programs.some((x) => x.id === p.id));
   if (missing.length) await saveSettings({ ...settings, programs: [...settings.programs, ...missing] });
+  for (const c of Array.isArray(data.courses) ? data.courses : []) {
+    if (typeof c?.key === "string" && c.key && !(await getCourseNotes(c.key))) await saveCourseNotes({ key: c.key, name: String(c.name ?? ""), savedAt: String(c.savedAt ?? ""), notes: cleanCourseNotes(c.notes) });
+  }
   const here = new Set((await allLessons()).map((l) => l.id));
   let added = 0;
   for (const l of data.lessons) {

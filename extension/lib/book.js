@@ -35,5 +35,18 @@ export async function fillBook() {
     if (!res.ok) throw new Error(`Your book didn't take "${lesson.title}". ${(await res.json().catch(() => ({}))).error ?? ""}`);
     count++;
   }
+  await sendCourses();
   return count;
+}
+
+/** The notes on whole courses go too. */
+async function sendCourses() {
+  const has = await fetch(`${BOOK}/courses`, { signal: AbortSignal.timeout(5_000) })
+    .then((r) => (r.ok ? r.json() : {}))
+    .catch(() => ({}));
+  for (const entry of await store.allCourseNotes()) {
+    const version = await versionOf(JSON.stringify(entry));
+    if (has[entry.key]?.version === version) continue;
+    await fetch(`${BOOK}/courses`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version, ...entry }), signal: AbortSignal.timeout(15_000) });
+  }
 }

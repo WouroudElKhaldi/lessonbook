@@ -7,7 +7,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { cleanAsked, cleanIdeas, cleanNotes } from "../extension/lib/notes.js";
+import { cleanAsked, cleanCourseNotes, cleanIdeas, cleanNotes } from "../extension/lib/notes.js";
 
 const PORT = Number(process.env.BOOK_PORT ?? 4950); // the extension only knows 4950, the tests use another one
 const HERE = `http://127.0.0.1:${PORT}`;
@@ -51,13 +51,18 @@ export function openShelf(dir) {
   const fileOf = (id) => path.join(dir, `${createHash("sha256").update(id).digest("hex").slice(0, 24)}.json`);
   const shelf = new Map();
   const orderFile = path.join(dir, "order.json");
+  const coursesFile = path.join(dir, "courses.json");
+  let courseNotes = {}; // notes on whole courses: { key: { key, name, savedAt, version, notes } }
+  try {
+    courseNotes = JSON.parse(fs.readFileSync(coursesFile, "utf8"));
+  } catch {} // none yet
   let order = { courses: [], lessons: {} }; // your own order: course keys, and lesson ids for each course
   try {
     order = readOrder(JSON.parse(fs.readFileSync(orderFile, "utf8")));
   } catch (e) {
     if (e.code !== "ENOENT") console.log("I couldn't read your order, so everything is in the usual order.");
   }
-  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith(".json") && n !== "order.json")) {
+  for (const name of fs.readdirSync(dir).filter((n) => /^[0-9a-f]{24}\.json$/.test(n))) {
     try {
       const entry = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
       shelf.set(entry.id, entry);
@@ -91,6 +96,12 @@ export function openShelf(dir) {
       order = next;
     },
     remove: ({ id }) => save({ id, version: find(id).version, read: false }),
+    courses: () => courseNotes,
+    putCourse({ key, name, savedAt, version, notes }) {
+      if (!text(key)) fail(400, "Which course?");
+      courseNotes = { ...courseNotes, [key]: { key, name: text(name), savedAt: text(savedAt), version: text(version), notes: cleanCourseNotes(notes) } };
+      write(coursesFile, courseNotes);
+    },
   };
 }
 
@@ -142,6 +153,8 @@ export function bookServer(shelf) {
     "POST /read": async (req) => shelf.read(await body(req)),
     "POST /pdf": async (req) => makePdf(shelf.find((await body(req)).id).id),
     "POST /remove": async (req) => shelf.remove(await body(req)),
+    "GET /courses": () => shelf.courses(),
+    "POST /courses": async (req) => shelf.putCourse(await body(req)),
   };
   return http.createServer(async (req, res) => {
     const reply = (status, type, data) =>

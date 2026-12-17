@@ -5,8 +5,8 @@ import { fillBook } from "./book.js";
 import { arabicHint, groqEngine, localEngine, pageWords, usesGroq } from "./engines.js";
 import { sendLessons } from "./folder.js";
 import { listen } from "./listen.js";
-import { findIdeas, needsRepair, repairCues, takeNotes } from "./notes.js";
-import { placeLesson } from "./place.js";
+import { courseNotes, findIdeas, needsRepair, repairCues, takeNotes } from "./notes.js";
+import { courseTree, placeLesson } from "./place.js";
 import { mergeCues } from "./sound.js";
 import * as store from "./store.js";
 import { readFile } from "./file.js";
@@ -113,6 +113,21 @@ export async function repair({ ids, signal, on }) {
     on.saved(id);
   }
   return toFolder();
+}
+
+/** Notes on a whole course, from the notes of its lessons. */
+export async function course({ key, signal, on }) {
+  on.state({ note: "Reading the whole course" });
+  const settings = await store.getSettings();
+  const lessons = (await store.allLessons()).filter((l) => store.courseKey(l) === key);
+  const [tree] = courseTree(lessons);
+  if (!tree) throw new Error("This course has no lessons anymore.");
+  const inOrder = tree.groups.flatMap((g) => g.lessons);
+  const notes = await courseNotes({ name: tree.name, program: settings.programs.find((p) => p.id === inOrder[0].program), lessons: inOrder, settings, signal });
+  await store.saveCourseNotes({ key, name: tree.name, savedAt: new Date().toISOString(), notes });
+  on.saved("");
+  await fillBook().catch(() => null);
+  return "The notes on the whole course are ready.";
 }
 
 export async function moreIdeas({ id, signal, on }) {

@@ -74,3 +74,15 @@ export function lessonFiles({ title, url, course, group, savedAt, notes, myNotes
 }
 
 export const lessonMarkdown = (lesson) => Object.values(lessonFiles(lesson)).join("\n---\n\n");
+
+/** The notes on a whole course, as one file. */
+export function courseMarkdown({ name, savedAt, notes: n }) {
+  return page(
+    `# ${name}: the whole course\n\n${savedAt.slice(0, 10)}\n`,
+    section("Overview", n.overview),
+    section("Ideas that run through it", n.threads.map((t) => `### ${t.idea}\n\n${t.lessons.length ? `*${t.lessons.join(" → ")}*\n\n` : ""}${t.how}`).join("\n\n")),
+    section("How the lessons connect", bullets(n.connections.map((c) => `**${c.from} → ${c.to}:** ${c.link}`))),
+    section("What the course leaves out", bullets(n.gaps.map((g) => `**${g.topic}** ${g.why}`))),
+    section("Test me on the whole course", n.questions.map((q) => `**${q.q}**\n\n${q.a}`).join("\n\n")),
+  );
+}

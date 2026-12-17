@@ -9,8 +9,8 @@ import { inMyOrder } from "../book/sort.js";
 import { askJson } from "../extension/lib/ai.js";
 import { engineFor, GROQ_LEAST, groqEngine, groqUsage, pageWords, realSpeech, usesGroq } from "../extension/lib/engines.js";
 import { fileAddress, fileTitle, isFileLesson } from "../extension/lib/file.js";
-import { lessonFiles, lessonMarkdown } from "../extension/lib/markdown.js";
-import { askLesson, cleanAsked, cleanIdeas, cleanNotes, findIdeas, mergeConcepts, repairCues, takeNotes } from "../extension/lib/notes.js";
+import { courseMarkdown, lessonFiles, lessonMarkdown } from "../extension/lib/markdown.js";
+import { askLesson, cleanAsked, cleanIdeas, cleanNotes, courseNotes, findIdeas, mergeConcepts, repairCues, takeNotes } from "../extension/lib/notes.js";
 import { courseTree, placeLesson, realName, slugs, tidyCourse } from "../extension/lib/place.js";
 import { mergeCues, quietPoint, RATE, Recorder, sentences, unloop, videoTime } from "../extension/lib/sound.js";
 import { readPlaylist, tsSound } from "../extension/lib/stream.js";
@@ -409,6 +409,32 @@ test("an idea remembers what you did with it, and new ideas learn from what you 
   assert.equal(cleanIdeas([{ topic: "T", myWay: "M", status: "viral" }])[0].status, "idea");
   let sent = "";
   const lesson = { title: "L", notes: cleanNotes({}), myNotes: "", ideas: [] };
-  await findIdeas({ lesson, settings: {}, posted: [{ ...idea, format: "reel", hook: "H" }], ask: async ({ user }) => ((sent = user), { reason: "r", ideas: [] }) });
+  const ask = async ({ user }) => {
+    sent = user;
+    return { reason: "r", ideas: [] };
+  };
+  await findIdeas({ lesson, settings: {}, posted: [{ ...idea, format: "reel", hook: "H" }], ask });
   assert.ok(sent.includes("- reel: T. Hook: H. How it did: 2k views"));
+});
+
+test("notes on a whole course: from the lessons' notes, kept by the book", async () => {
+  const lesson = (title) => ({ title, group: "", notes: cleanNotes({ summary: { oneLine: `${title} in one line`, points: [{ point: "P", detail: "D" }] }, concepts: [{ name: `${title} idea`, explanation: "x" }] }) });
+  let sent = "";
+  const ask = async ({ user }) => {
+    sent = user;
+    return { overview: "It builds.", threads: [{ idea: "Water", lessons: ["One", "Two"], how: "More each time." }, { how: "no idea" }], gaps: [{ topic: "Soil" }], questions: [{ q: "Q", a: "A" }] };
+  };
+  await assert.rejects(courseNotes({ name: "C", lessons: [lesson("One")], settings: {}, ask }), /at least two lessons/);
+  const notes = await courseNotes({ name: "Pots", lessons: [lesson("One"), lesson("Two")], settings: {}, ask });
+  assert.ok(sent.includes("Course: Pots") && sent.includes("One in one line"));
+  assert.deepEqual(notes.threads, [{ idea: "Water", how: "More each time.", lessons: ["One", "Two"] }]);
+  assert.match(courseMarkdown({ name: "Pots", savedAt: "2026-12-17T10:00:00Z", notes }), /## Ideas that run through it\n\n### Water\n\n\*One → Two\*/);
+
+  const dir = mkdtempSync(join(tmpdir(), "book-"));
+  openShelf(dir).putCourse({ key: "site/pots", name: "Pots", savedAt: "2026", version: "v1", notes: { ...notes, extra: "no" } });
+  const kept = openShelf(dir).courses()["site/pots"];
+  assert.equal(kept.version, "v1");
+  assert.equal(kept.notes.extra, undefined);
+  assert.deepEqual(openShelf(dir).lessons(), [], "courses.json isn't a lesson");
+  rmSync(dir, { recursive: true });
 });

@@ -15,6 +15,7 @@ let courses = []; // in order: { key, name, program, color, groups, lessons }
 let arranging = false;
 let part = "Summary";
 let loaded = "";
+let courseNotes = {}; // notes on whole courses, by course key
 
 const link = (page, id) => `#${page}/${encodeURIComponent(id)}`;
 const many = (n, word) => (n === 1 ? `1 ${word}` : `${n} ${word}s`);
@@ -154,8 +155,26 @@ function course(c) {
       next && h("a", { className: "go", href: link("lesson", next.id) }, readIn(c.lessons) ? "Keep reading" : "Start reading"),
       c.lessons.length > 1 && arrangeButton(),
     ),
+    wholeCourse(courseNotes[c.key]),
     ...c.groups.map((g) => h("section", { className: "chapter" }, g.name && h("h2", { dir: "auto" }, g.name), h("div", {}, g.lessons.map((l) => row(l))))),
   ];
+}
+
+/** The notes on the whole course, made in the extension from the Courses screen. */
+function wholeCourse(entry) {
+  if (!entry) return null;
+  const n = entry.notes;
+  const item = (title, ...rest) => h("li", {}, h("strong", { dir: "auto" }, title), ...rest.filter(Boolean).map((x) => ` ${x}`));
+  return h(
+    "details",
+    { className: "course-notes" },
+    h("summary", {}, "About the whole course"),
+    ...n.overview.split(/\n\s*\n/).map(prose),
+    n.threads.length > 0 && h("section", {}, h("h2", {}, "Ideas that run through it"), ...n.threads.map((t) => h("div", {}, h("h3", { dir: "auto" }, t.idea), t.lessons.length > 0 && h("p", { className: "quiet", dir: "auto" }, t.lessons.join(" → ")), prose(t.how)))),
+    n.connections.length > 0 && h("section", {}, h("h2", {}, "How the lessons connect"), h("ul", { dir: "auto" }, n.connections.map((x) => item(`${x.from} → ${x.to}.`, x.link)))),
+    n.gaps.length > 0 && h("section", {}, h("h2", {}, "What the course leaves out"), h("ul", { dir: "auto" }, n.gaps.map((x) => item(x.topic, x.why)))),
+    n.questions.length > 0 && h("section", {}, h("h2", {}, "Test me on the whole course"), ...n.questions.map((q) => h("details", { className: "idea" }, h("summary", { dir: "auto" }, q.q), prose(q.a)))),
+  );
 }
 
 // ---------- a lesson ----------
@@ -247,7 +266,10 @@ async function load() {
   const order = await fetch("/order")
     .then((r) => (r.ok ? r.json() : {}))
     .catch(() => ({}));
-  const now = text + JSON.stringify(order);
+  courseNotes = await fetch("/courses")
+    .then((r) => (r.ok ? r.json() : {}))
+    .catch(() => ({}));
+  const now = text + JSON.stringify(order) + JSON.stringify(courseNotes);
   if (now === loaded) return; // nothing new: don't close what you're reading
   loaded = now;
   const all = JSON.parse(text).sort((a, b) => a.program.name.localeCompare(b.program.name) || a.course.localeCompare(b.course));

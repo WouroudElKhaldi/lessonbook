@@ -74,6 +74,12 @@ main li { padding-inline-start: 4px; }
 .turn > :last-child { text-align: end; }
 .small { gap: 12px; font-size: 15px; }
 
+/* notes on the whole course, at the top of a course */
+.course-notes { padding: 18px 20px; border: 2px solid var(--line); border-radius: 6px; }
+.course-notes > summary { font-size: 21px; font-weight: 700; cursor: pointer; }
+.course-notes[open] { display: grid; gap: 20px; }
+.course-notes section { display: grid; gap: 10px; }
+
 @media (max-width: 900px) {
   #top, main { padding-inline: 16px; }
   #top input { max-width: none; }
