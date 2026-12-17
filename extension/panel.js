@@ -237,6 +237,7 @@ const jump = (time) =>
 // ---------- the lesson screen ----------
 
 const SPEEDS = [["1", "x1"], ["1.5", "x1.5"], ["2", "x2"]];
+const ENGINES = [["groq", "On Groq: faster, fewer mistakes"], ["local", "On my computer: private, free"]];
 const LANGUAGES = [["ar", "Arabic + English"], ["en", "English"], ["fr", "French"]];
 const picker = (options, value, props = {}) => h("select", props, options.map(([v, text]) => h("option", { value: v, selected: v === String(value) }, text)));
 const minutes = (seconds) => `${Math.max(1, Math.round(seconds / 60))} min`;
@@ -244,27 +245,30 @@ const minutes = (seconds) => `${Math.max(1, Math.round(seconds / 60))} min`;
 function listenForm(page, heard, settings) {
   const speed = picker(SPEEDS, settings.speed);
   const spoken = picker(LANGUAGES, settings.spoken);
+  const engine = picker(ENGINES, settings.engine);
   const audible = h("input", { type: "checkbox", checked: settings.audible });
   const left = h("p", { className: "quiet" });
   const where = h("p", { className: "quiet" });
-  const choices = () => ({ speed: speed.value, spoken: spoken.value, audible: audible.checked });
+  const choices = () => ({ speed: speed.value, spoken: spoken.value, audible: audible.checked, engine: engine.value });
   const go = button("", () => hearVideo(page, choices()));
   const quick = button("Get the words without playing it", () => hearVideo(page, choices(), true), "main");
   const count = () => {
     const from = heard.spoken === spoken.value ? (heard.cues.at(-1)?.t ?? 0) : 0;
     go.textContent = from ? `Continue listening from ${clock(from)}` : "Listen to the video";
-    where.textContent = usesGroq(spoken.value, settings)
-      ? "The sound is sent to Groq, because you added its key in Settings. A faster speed uses less of its free limit."
-      : `It happens on your computer, and the sound isn't sent anywhere. The first time, it downloads a speech tool of about ${spoken.value === "en" ? "80" : "570"} MB.${spoken.value === "en" ? "" : " Arabic mixed with English often comes out wrong this way: choose x1, or better, add a free Groq key in Settings."}`;
+    where.textContent = usesGroq(choices(), settings)
+      ? "The sound is sent to Groq. A faster speed uses less of its free limit."
+      : `It happens on your computer, and the sound isn't sent anywhere. The first time, it downloads a speech tool of about ${spoken.value === "en" ? "80" : "570"} MB.${spoken.value === "en" ? "" : ` Arabic mixed with English often comes out wrong this way: choose x1, or better, ${settings.groqKey ? "choose Groq" : "add a free Groq key in Settings"}.`}`;
     left.textContent = page.duration ? `About ${minutes((page.duration - from) / Number(speed.value))} at this speed.` : "";
   };
   speed.addEventListener("change", count);
   spoken.addEventListener("change", count);
+  engine.addEventListener("change", count);
   count();
   return h(
     "div",
     { className: "stack" },
     h("label", {}, "They speak", spoken),
+    settings.groqKey ? h("label", {}, "Turn speech into text", engine) : null,
     h("p", {}, "The fast way: I read the video's sound directly. It doesn't work on every website."),
     quick,
     h("p", {}, "Or I can play it, listen, and write down what the teacher says."),
@@ -763,7 +767,7 @@ async function settingsView() {
       h(
         "p",
         { className: "quiet" },
-        "Lessonbook understands Arabic on your computer. With a Groq key it's faster and makes fewer mistakes, but the sound of those videos is sent to Groq. ",
+        "Lessonbook understands speech on your computer. With a Groq key you can choose, each time it listens, to use Groq instead: faster and fewer mistakes, but the sound is sent to Groq. ",
         h("a", { href: "https://console.groq.com/keys", target: "_blank", rel: "noreferrer" }, "Get a key"),
       ),
       h("label", {}, "AI model", choose("model", [["deepseek-flash", "Flash: fast and cheap"], ["deepseek-v4-pro", "Pro: costs more"]])),

@@ -131,7 +131,7 @@ export async function hear({ page, options, signal, on }) {
     saving = saving.then(() => store.saveHeard(id, heard));
     return saving;
   };
-  const engine = usesGroq(options.spoken, settings)
+  const engine = usesGroq(options, settings)
     ? groqEngine({ key: settings.groqKey, language: options.spoken, hint: options.spoken === "ar" ? arabicHint(pageWords(placeLesson(page).title, page.text)) : "", onWait: (s) => on.state({ wait: s > 20 ? Math.ceil(s / 60) : 0 }) })
     : localEngine({ language: options.spoken, onLoading: ({ loaded, total }) => on.state({ step: "loading", loaded, total }) });
   const result = await (options.quick ? readSound : listen)({

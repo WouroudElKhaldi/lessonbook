@@ -27,8 +27,8 @@ export function localEngine({ language, onLoading }) {
   return { longest: 29, ready: () => send(null), hear: send, stop: () => worker.terminate() };
 }
 
-/** English is easy enough for any computer. For the rest, Groq is better, if you chose to add a key. */
-export const usesGroq = (spoken, settings) => spoken !== "en" && Boolean(settings.groqKey);
+/** Groq only if you added a key and chose it on the listen screen. Otherwise it stays on your computer. */
+export const usesGroq = (options, settings) => Boolean(settings.groqKey) && options.engine !== "local";
 
 const GROQ = "https://api.groq.com/openai/v1/audio/transcriptions";
 

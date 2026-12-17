@@ -52,7 +52,7 @@ It can't see what's drawn on the screen.
 - **Arabic mixed with English** works: choose "Arabic + English". It needs a graphics chip that supports WebGPU (most laptops from the last few years). The notes come out in the language you choose in Settings.
 - What it misheard in Arabic is corrected by DeepSeek before the notes are written. Words nobody can understand become `[unclear]`, and the notes say where they had to guess. For lessons you already have: open the lesson in the panel, then **Transcript → Correct this lesson**.
 - **Get the words without playing it** reads the sound directly from players that send a video in small pieces (HLS), through the lesson's own page. Nothing is saved except the words. It doesn't work on protected videos: Lessonbook leaves those alone, and you can still let it listen.
-- If you add a [Groq](https://console.groq.com) key, videos that aren't in English go to Groq instead: faster and more accurate, but the sound leaves your computer.
+- If you add a [Groq](https://console.groq.com) key, you choose each time under **Turn speech into text**: on Groq (faster and more accurate, but the sound leaves your computer) or on your computer, the original way. It remembers your last choice.
 - Play at x1, x1.5 or x2, skip or pause: the minutes in your notes stay right.
 - **You can close the panel.** Listening and writing go on in the background. The icon shows "…" while it works, "✓" when your notes are ready and "!" if something went wrong.
 - The lesson's tab must stay open, because the video plays there. You can use other tabs meanwhile, and the laptop won't go to sleep by itself.

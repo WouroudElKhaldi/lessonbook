@@ -18,7 +18,7 @@ const myVoice = () =>
 
 export async function getSettings() {
   const { settings = {} } = await db.get("settings");
-  return { key: "", groqKey: "", model: "deepseek-flash", lang: "English", speed: "1.5", spoken: "en", audible: true, ...settings, programs: cleanPrograms(settings.programs), voice: settings.voice || (await myVoice()).trim() };
+  return { key: "", groqKey: "", model: "deepseek-flash", lang: "English", speed: "1.5", spoken: "en", audible: true, engine: "groq", ...settings, programs: cleanPrograms(settings.programs), voice: settings.voice || (await myVoice()).trim() };
 }
 /** What you are following: { id, name, about, content }. `content` says if you want content ideas from it. */
 function cleanPrograms(list) {
