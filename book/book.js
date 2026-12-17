@@ -1,5 +1,7 @@
 // Three pages: the shelf (every program and course), a course (its contents), and a lesson.
+import { arrange } from "/book/order.js";
 import { PARTS, prose } from "/book/parts.js";
+import { inMyOrder } from "/book/sort.js";
 import { h } from "/extension/lib/dom.js";
 import { lessonMarkdown } from "/extension/lib/markdown.js";
 import { courseTree } from "/extension/lib/place.js";
@@ -9,7 +11,8 @@ const view = document.querySelector("#view");
 const search = document.querySelector("#search");
 const note = document.querySelector("#note");
 let lessons = [];
-let courses = []; // in order: { key, name, program, groups, lessons }
+let courses = []; // in order: { key, name, program, color, groups, lessons }
+let arranging = false;
 let part = "Summary";
 let loaded = "";
 
@@ -36,12 +39,49 @@ async function post(where, value) {
   await load();
 }
 
+// ---------- your own order ----------
+
+let saving = Promise.resolve(); // one at a time, so the last move wins
+
+function saveOrder(value) {
+  saving = saving.then(async () => {
+    const res = await fetch("/order", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) }).catch(() => null);
+    say(res?.ok ? "" : "That order wasn't saved. Close the book's black window, double-click OPEN-MY-BOOK, refresh this page, and try again.");
+  });
+  return saving;
+}
+
+const arrangeButton = () =>
+  button("Change the order", () => {
+    arranging = true;
+    draw();
+  });
+
+/** `value` makes what is saved from a list of ids. */
+function arrangePage(title, sections, value) {
+  const stop = async () => {
+    await saving;
+    arranging = false;
+    await load();
+    draw();
+  };
+  const reset = async () => {
+    await saveOrder(value([]));
+    await load();
+  };
+  return [
+    h("header", { className: "stack" }, h("h1", { dir: "auto" }, title), h("p", { className: "quiet" }, "Drag a line, or use its arrows. It saves by itself.")),
+    h("div", { className: "row" }, button("Done", stop, "main"), button("Back to the usual order", reset)),
+    arrange(sections, (ids) => saveOrder(value(ids))),
+  ];
+}
+
 // ---------- the shelf ----------
 
 const cover = (c) =>
   h(
     "a",
-    { className: `cover color${courses.indexOf(c) % 4}`, href: link("course", c.key) },
+    { className: `cover color${c.color}`, href: link("course", c.key) },
     h("span", { className: "title", dir: "auto" }, c.name),
     h("span", { className: "count" }, progress(c.lessons)),
   );
@@ -49,6 +89,10 @@ const cover = (c) =>
 function shelf() {
   if (!lessons.length) return [h("h1", {}, "Your book is empty"), prose("Take notes from a lesson with Lessonbook. It will appear here by itself.")];
   const programs = [...new Map(courses.map((c) => [c.program.id, c.program])).values()];
+  if (arranging) {
+    const sections = programs.map((p) => ({ name: p.name || "No program yet", items: courses.filter((c) => c.program.id === p.id).map((c) => ({ id: c.key, name: c.name })) }));
+    return arrangePage("Order of my courses", sections, (ids) => ({ courses: ids }));
+  }
   const last = lessons.find((l) => l.id === localStorage.getItem("last"));
   const next = last && !last.read ? last : lessons.find((l) => !l.read);
   return [
@@ -69,6 +113,7 @@ function shelf() {
         h("div", { className: "covers" }, courses.filter((c) => c.program.id === p.id).map(cover)),
       ),
     ),
+    courses.length > 1 && h("div", {}, arrangeButton()),
   ];
 }
 
@@ -90,6 +135,10 @@ function results(query) {
 // ---------- a course ----------
 
 function course(c) {
+  if (arranging) {
+    const sections = c.groups.map((g) => ({ name: g.name, items: g.lessons.map((l) => ({ id: l.id, name: l.title })) }));
+    return arrangePage(c.name, sections, (ids) => ({ course: c.key, lessons: ids }));
+  }
   const next = c.lessons.find((l) => !l.read);
   return [
     h(
@@ -99,7 +148,12 @@ function course(c) {
       h("h1", { dir: "auto" }, c.name),
       h("p", { className: "quiet" }, progress(c.lessons)),
     ),
-    next && h("div", {}, h("a", { className: "go", href: link("lesson", next.id) }, readIn(c.lessons) ? "Keep reading" : "Start reading")),
+    h(
+      "div",
+      { className: "row" },
+      next && h("a", { className: "go", href: link("lesson", next.id) }, readIn(c.lessons) ? "Keep reading" : "Start reading"),
+      c.lessons.length > 1 && arrangeButton(),
+    ),
     ...c.groups.map((g) => h("section", { className: "chapter" }, g.name && h("h2", { dir: "auto" }, g.name), h("div", {}, g.lessons.map((l) => row(l))))),
   ];
 }
@@ -182,13 +236,20 @@ async function load() {
   const res = await fetch("/lessons").catch(() => null);
   if (!res?.ok) return say("The book is closed. Double-click OPEN-MY-BOOK to open it again.");
   const text = await res.text();
-  if (text === loaded) return; // nothing new: don't close what you're reading
-  loaded = text;
+  const order = await fetch("/order")
+    .then((r) => (r.ok ? r.json() : {}))
+    .catch(() => ({}));
+  const now = text + JSON.stringify(order);
+  if (now === loaded) return; // nothing new: don't close what you're reading
+  loaded = now;
   const all = JSON.parse(text).sort((a, b) => a.program.name.localeCompare(b.program.name) || a.course.localeCompare(b.course));
-  courses = courseTree(all).map((c) => {
-    const inOrder = c.groups.flatMap((g) => g.lessons);
-    return { ...c, key: inOrder[0].courseId || `name:${c.name}`, program: inOrder[0].program, lessons: inOrder };
+  const usual = courseTree(all).map((c, n) => {
+    const list = c.groups.flatMap((g) => g.lessons);
+    const key = list[0].courseId || `name:${c.name}`;
+    const groups = [...Map.groupBy(inMyOrder(list, order.lessons?.[key], (l) => l.id), (l) => l.group)].map(([name, of]) => ({ name, lessons: of }));
+    return { key, name: c.name, program: list[0].program, color: n % 4, groups, lessons: groups.flatMap((g) => g.lessons) };
   });
+  courses = inMyOrder(usual, order.courses, (c) => c.key);
   lessons = courses.flatMap((c) => c.lessons);
   draw();
 }
@@ -210,11 +271,13 @@ search.addEventListener("input", () => {
 });
 addEventListener("hashchange", () => {
   part = "Summary";
+  arranging = false;
   search.value = "";
   draw();
   scrollTo(0, 0);
 });
 document.querySelector(".brand").addEventListener("click", () => {
+  arranging = false;
   search.value = "";
   draw();
 });

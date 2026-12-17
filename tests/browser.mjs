@@ -309,6 +309,18 @@ try {
   await big.locator(".cover").click();
   assert.deepEqual(await big.locator(".chapter h2").allInnerTexts(), ["Foundations", "First Harvest"]);
   await big.screenshot({ path: join(shots, "book-course.png") });
+  // your own order, and back
+  await big.getByRole("button", { name: "Change the order" }).click();
+  await big.getByRole("button", { name: "Move down: Foundations" }).click();
+  await big.getByRole("button", { name: "Done" }).click();
+  await big.locator(".go").waitFor();
+  assert.deepEqual(await big.locator(".chapter h2").allInnerTexts(), ["First Harvest", "Foundations"]);
+  await big.getByRole("button", { name: "Change the order" }).click();
+  await big.getByRole("button", { name: "Back to the usual order" }).click();
+  await big.getByRole("button", { name: "Move down: Foundations" }).and(big.locator(":enabled")).waitFor();
+  await big.getByRole("button", { name: "Done" }).click();
+  await big.locator(".go").waitFor();
+  assert.deepEqual(await big.locator(".chapter h2").allInnerTexts(), ["Foundations", "First Harvest"]);
   await big.locator(".line", { hasText: "Small Steps Beat Big Plans" }).click();
   await big.getByRole("heading", { name: "Small Steps Beat Big Plans" }).waitFor();
   await big.screenshot({ path: join(shots, "book-lesson.png"), fullPage: true });

@@ -61,7 +61,7 @@ It can't see what's drawn on the screen.
 ## Your book
 Everything you learn, on one shelf: each program, its courses, and their lessons in order, to read like a book. It's a small website on your own computer, so it needs [Node](https://nodejs.org) 24, but no internet.
 
-Double-click `OPEN-MY-BOOK.cmd`, or run `npm run book`. It opens at `http://127.0.0.1:4950`. New lessons come in by themselves, also the ones you made while it was closed. You can search in everything, go from one lesson to the next, and mark what you've read.
+Double-click `OPEN-MY-BOOK.cmd`, or run `npm run book`. It opens at `http://127.0.0.1:4950`. New lessons come in by themselves, also the ones you made while it was closed. You can search in everything, go from one lesson to the next, and mark what you've read. **Change the order** lets you drag courses, modules and lessons into your own order.
 
 The lessons are saved in `my-lessons`, which Git ignores. They stay there even if you remove the extension.
 

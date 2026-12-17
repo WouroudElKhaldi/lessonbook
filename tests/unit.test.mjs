@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { bookServer, openShelf } from "../book/server.mjs";
+import { inMyOrder } from "../book/sort.js";
 import { askJson } from "../extension/lib/ai.js";
 import { groqEngine, pageWords, realSpeech } from "../extension/lib/engines.js";
 import { lessonFiles, lessonMarkdown } from "../extension/lib/markdown.js";
@@ -281,6 +282,29 @@ test("the book keeps lessons, what you've read, and what you removed", () => {
   assert.deepEqual(openShelf(dir).lessons(), []);
   assert.deepEqual(openShelf(dir).have(), { [lesson.id]: "2" }); // so the extension doesn't send it again
   for (const url of ["javascript:alert(1)", "https://", "", undefined]) assert.throws(() => again.put({ version: "1", lesson: { ...lesson, url } }), /isn't a lesson/);
+  rmSync(dir, { recursive: true });
+});
+
+test("your own order stays, and new lessons find their place in it", () => {
+  const sort = (list, saved) => inMyOrder([...list], saved && [...saved], (x) => x).join("");
+  assert.equal(sort("abc"), "abc");
+  assert.equal(sort("abc", "cab"), "cab");
+  assert.equal(sort("abcd", "cab"), "cabd"); // usually last: last
+  assert.equal(sort("abxyc", "cba"), "cbxya"); // after the one it usually follows
+  assert.equal(sort("xabc", "cab"), "xcab");
+  assert.equal(sort("ac", "cxa"), "ca"); // x was removed
+
+  const dir = mkdtempSync(join(tmpdir(), "book-"));
+  const shelf = openShelf(dir);
+  shelf.arrange({ courses: ["b", "a"] });
+  shelf.arrange({ course: "a", lessons: ["2", "1"] });
+  assert.throws(() => shelf.arrange({ course: "a", lessons: [1] }), /isn't an order/);
+  assert.throws(() => shelf.arrange({ lessons: ["1"] }), /Which course/);
+  const again = openShelf(dir); // closed and opened
+  assert.deepEqual(again.order(), { courses: ["b", "a"], lessons: { a: ["2", "1"] } });
+  assert.deepEqual(again.lessons(), []);
+  again.arrange({ course: "a", lessons: [] });
+  assert.deepEqual(again.order().lessons, {});
   rmSync(dir, { recursive: true });
 });
 

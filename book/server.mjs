@@ -36,12 +36,24 @@ function readLesson(l) {
   };
 }
 
+function readOrder({ courses, lessons }) {
+  const ids = (v) => (Array.isArray(v) && v.every((id) => typeof id === "string") ? v : fail(400, "This isn't an order."));
+  return { courses: ids(courses), lessons: Object.fromEntries(Object.entries(lessons).filter(([, v]) => ids(v).length)) };
+}
+
 /** The lessons in a folder: one file each, { id, version, read, lesson }. A removed lesson keeps its file without the lesson, so it doesn't come back by itself. */
 export function openShelf(dir) {
   fs.mkdirSync(dir, { recursive: true });
   const fileOf = (id) => path.join(dir, `${createHash("sha256").update(id).digest("hex").slice(0, 24)}.json`);
   const shelf = new Map();
-  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith(".json"))) {
+  const orderFile = path.join(dir, "order.json");
+  let order = { courses: [], lessons: {} }; // your own order: course keys, and lesson ids for each course
+  try {
+    order = readOrder(JSON.parse(fs.readFileSync(orderFile, "utf8")));
+  } catch (e) {
+    if (e.code !== "ENOENT") console.log("I couldn't read your order, so everything is in the usual order.");
+  }
+  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith(".json") && n !== "order.json")) {
     try {
       const entry = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
       shelf.set(entry.id, entry);
@@ -49,10 +61,12 @@ export function openShelf(dir) {
       console.log(`I couldn't read ${name}, so I skipped it.`);
     }
   }
-  const save = (entry) => {
-    const file = fileOf(entry.id);
-    fs.writeFileSync(`${file}.new`, JSON.stringify(entry)); // a crash in the middle can't break the old file
+  const write = (file, value) => {
+    fs.writeFileSync(`${file}.new`, JSON.stringify(value)); // a crash in the middle can't break the old file
     fs.renameSync(`${file}.new`, file);
+  };
+  const save = (entry) => {
+    write(fileOf(entry.id), entry);
     shelf.set(entry.id, entry);
   };
   const find = (id) => (shelf.get(id)?.lesson ? shelf.get(id) : fail(404, "This lesson isn't in your book."));
@@ -64,6 +78,13 @@ export function openShelf(dir) {
       save({ id: clean.id, version: text(version), read: shelf.get(clean.id)?.read === true, lesson: clean });
     },
     read: ({ id, read }) => save({ ...find(id), read: read === true }),
+    order: () => order,
+    /** { courses: [keys] } for the shelf, { course: key, lessons: [ids] } for one course. An empty list is the usual order again. */
+    arrange({ courses, course, lessons }) {
+      const next = readOrder(courses ? { ...order, courses } : { ...order, lessons: { ...order.lessons, [text(course) || fail(400, "Which course?")]: lessons } });
+      write(orderFile, next);
+      order = next;
+    },
     remove: ({ id }) => save({ id, version: find(id).version, read: false }),
   };
 }
@@ -88,6 +109,8 @@ export function bookServer(shelf) {
     "GET /have": () => shelf.have(),
     "GET /lessons": () => shelf.lessons(),
     "POST /lessons": async (req) => shelf.put(await body(req)),
+    "GET /order": () => shelf.order(),
+    "POST /order": async (req) => shelf.arrange(await body(req)),
     "POST /read": async (req) => shelf.read(await body(req)),
     "POST /remove": async (req) => shelf.remove(await body(req)),
   };
