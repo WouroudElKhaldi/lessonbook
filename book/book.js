@@ -1,9 +1,9 @@
 // Three pages: the shelf (every program and course), a course (its contents), and a lesson.
 import { arrange } from "/book/order.js";
+import { exportLesson, FORMATS, wholeLesson } from "/book/export.js";
 import { PARTS, prose } from "/book/parts.js";
 import { inMyOrder } from "/book/sort.js";
 import { h } from "/extension/lib/dom.js";
-import { lessonMarkdown } from "/extension/lib/markdown.js";
 import { courseTree } from "/extension/lib/place.js";
 
 const EXTENSION = "ofiipehganfnfiiaifmgkbidaokamjgl";
@@ -160,11 +160,16 @@ function course(c) {
 
 // ---------- a lesson ----------
 
-function download(l) {
-  const a = h("a", { href: URL.createObjectURL(new Blob([lessonMarkdown(l)], { type: "text/markdown" })), download: `${l.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80)}.md` });
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-}
+const exportButton = (l, format) =>
+  button(format, async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    b.textContent = "One moment…";
+    say("");
+    await exportLesson(l, format).catch((problem) => say(problem.message));
+    b.disabled = false;
+    b.textContent = format;
+  });
 
 const contents = (c, l) =>
   h(
@@ -210,7 +215,8 @@ function lesson(l) {
       h("div", { className: "page" }, ...PARTS[part](l)),
       h("div", {}, button(l.read ? "Read. Mark as not read" : "I've read it", () => post("/read", { id: l.id, read: !l.read }), l.read ? "plain" : "main")),
       h("nav", { className: "turn", "aria-label": "Other lessons" }, turn(c.lessons[at - 1], "Before"), turn(c.lessons[at + 1], "Next")),
-      h("div", { className: "row small" }, h("a", { href: l.url, target: "_blank", rel: "noreferrer" }, "Open the real lesson"), button("Download", () => download(l)), button("Remove", remove, "plain danger")),
+      h("div", { className: "row small", role: "group", "aria-label": "Export this lesson" }, "Export this lesson:", Object.keys(FORMATS).map((format) => exportButton(l, format))),
+      h("div", { className: "row small" }, h("a", { href: l.url, target: "_blank", rel: "noreferrer" }, "Open the real lesson"), button("Remove", remove, "plain danger")),
     ),
   ];
 }
@@ -222,6 +228,8 @@ function draw() {
   const [page, id = ""] = location.hash.slice(1).split("/");
   const name = decodeURIComponent(id);
   const theLesson = page === "lesson" && lessons.find((l) => l.id === name);
+  const toPrint = page === "print" && lessons.find((l) => l.id === name); // what the PDF is made from
+  if (toPrint) return view.replaceChildren(h("main", {}, wholeLesson(toPrint)));
   const theCourse = page === "course" && courses.find((c) => c.key === name);
   document.title = query ? "Search" : theLesson ? theLesson.title : theCourse ? theCourse.name : "My book";
   if (query) return view.replaceChildren(h("main", {}, ...results(query)));

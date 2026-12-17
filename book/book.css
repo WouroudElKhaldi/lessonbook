@@ -89,6 +89,19 @@ main li { padding-inline-start: 4px; }
   .cover:hover { translate: none; }
 }
 @media print {
-  #top, .contents, .parts, .turn, .small, article > div > button { display: none; }
-  .lesson { display: block; }
+  @page { size: A4; margin: 16mm; }
+  :root { color-scheme: light; print-color-adjust: exact; }
+  body { background: none; font-size: 11pt; }
+  main { max-width: none; padding: 0; }
+  #top, #note, .contents, .parts, .turn, .small, article > div > button { display: none; }
+  /* a grid can be cut in the middle of a line between two pages, blocks can not */
+  main, .lesson, .whole, .page, section, .stack, main ul, main ol, dl { display: block; }
+  .whole > * + *, .page > * + * { margin-top: 24px; }
+  section > * + *, .stack > * + *, li + li, dl > * + * { margin-top: 10px; }
+  .whole > .page { break-before: page; }
+  .whole > header + .page { break-before: auto; }
+  .whole .idea > summary::before { content: none; }
+  h1, h2, summary, .label { break-after: avoid; }
+  li, dl > div { break-inside: avoid; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
