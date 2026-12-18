@@ -111,23 +111,24 @@ async function readLesson() {
   };
 }
 
-const start = safely(async () => {
+/** True when the DeepSeek key can be used. If not, Settings opens, to add it or to unlock it. */
+async function keyReady() {
   const settings = await store.getSettings();
-  if (!settings.key) {
-    await show("settings");
-    return say("First, add your DeepSeek key here.");
-  }
+  if (settings.key) return true;
+  await show("settings");
+  say(settings.locked ? "Your keys are locked. Type your passphrase here." : "First, add your DeepSeek key here.");
+  return false;
+}
+
+const start = safely(async () => {
+  if (!(await keyReady())) return;
   say("Reading the page", "busy");
   await placed(await readLesson());
 });
 
 /** A recording on your computer: it's kept in the extension until its words are written down. */
 const fromFile = safely(async (file) => {
-  if (!file) return;
-  if (!(await store.getSettings()).key) {
-    await show("settings");
-    return say("First, add your DeepSeek key here.");
-  }
+  if (!file || !(await keyReady())) return;
   if (!/^(audio|video)\//.test(file.type)) throw new Error("Choose a sound or video file: .mp3, .m4a, .mp4, .webm or .wav.");
   say("Opening the file", "busy");
   const url = fileAddress(file);
@@ -596,7 +597,7 @@ function askView(l) {
       const q = question.value.trim();
       if (!q) throw new Error("Write your question first.");
       const settings = await store.getSettings();
-      if (!settings.key) throw new Error("Add your DeepSeek key in Settings first.");
+      if (!settings.key) throw new Error(settings.locked ? "Your keys are locked: unlock them in Settings first." : "Add your DeepSeek key in Settings first.");
       go.disabled = true;
       say("Looking for the answer in the lesson", "busy");
       try {
@@ -945,6 +946,74 @@ function programEditor(p, count) {
   );
 }
 
+/** Your keys with a passphrase: lock them, unlock them, or take the lock away. */
+function lockView(settings) {
+  const secret = (label, autocomplete) => h("label", {}, label, h("input", { type: "password", autocomplete, spellcheck: false }));
+  const done = (text) => async () => {
+    await show();
+    say(text);
+  };
+  if (settings.locked && !settings.unlocked) {
+    const pass = secret("Passphrase", "current-password");
+    const unlock = async (e) => {
+      e.preventDefault();
+      say("Unlocking", "busy");
+      await store.unlock(pass.querySelector("input").value);
+      await done("Unlocked until Chrome closes.")();
+    };
+    const forget = async () => {
+      if (!confirm("Delete your locked keys? You'll paste them here again. Your lessons stay.")) return;
+      await store.forgetKeys();
+      await done("Your keys are deleted. Add them again here.")();
+    };
+    return h(
+      "form",
+      { className: "stack", onsubmit: safely(unlock) },
+      h("h2", {}, "Your keys are locked"),
+      h("p", {}, "Type your passphrase. They stay unlocked until Chrome closes."),
+      pass,
+      h("div", { className: "row" }, h("button", { className: "main" }, "Unlock"), button("I forgot it", safely(forget), "plain danger")),
+    );
+  }
+  if (settings.locked) {
+    const lockNow = async () => {
+      await store.lockNow();
+      await done("Locked.")();
+    };
+    const remove = async () => {
+      await store.removeLock();
+      await done("Your keys are saved without a lock again.")();
+    };
+    return h(
+      "section",
+      {},
+      h("h2", {}, "Lock"),
+      h("p", {}, "Your keys are saved encrypted with your passphrase. They're unlocked until Chrome closes."),
+      h("div", { className: "row" }, button("Lock now", safely(lockNow)), button("Remove the lock", safely(remove))),
+    );
+  }
+  if (!settings.key && !settings.groqKey) return null;
+  const pass = secret("Passphrase", "new-password");
+  const again = secret("The same passphrase again", "new-password");
+  const lock = async (e) => {
+    e.preventDefault();
+    const [one, two] = [pass, again].map((l) => l.querySelector("input").value);
+    if (one !== two) throw new Error("The two passphrases aren't the same.");
+    say("Locking", "busy");
+    await store.lock(one);
+    await done("Your keys are locked. You'll type your passphrase once each time Chrome opens.")();
+  };
+  return h(
+    "form",
+    { className: "stack", onsubmit: safely(lock) },
+    h("h2", {}, "Lock my keys"),
+    h("p", {}, "Your keys are saved in this browser without a lock. With a passphrase they're saved encrypted, and you type it once each time Chrome opens. If you forget it, you paste your keys again."),
+    pass,
+    again,
+    h("button", { className: "main" }, "Lock my keys"),
+  );
+}
+
 async function settingsView() {
   const settings = await store.getSettings();
   const lessons = await store.allLessons();
@@ -960,14 +1029,18 @@ async function settingsView() {
   const save = async (e) => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.target));
-    await store.saveSettings({ ...(await store.getSettings()), ...data, key: data.key.trim(), groqKey: data.groqKey.trim() });
+    const now = await store.getSettings();
+    await store.saveSettings({ ...now, ...data, key: (data.key ?? now.key).trim(), groqKey: (data.groqKey ?? now.groqKey).trim() }); // locked keys aren't in the form
+    await show(); // a first key makes "Lock my keys" appear
     say("Saved.");
   };
+  const canSeeKeys = !settings.locked || settings.unlocked;
   const restore = async (e) => {
     const added = await store.restore(await e.target.files[0].text());
     say(added === 1 ? "1 lesson added." : `${added} lessons added.`);
   };
   return [
+    !canSeeKeys && lockView(settings),
     h(
       "section",
       {},
@@ -979,30 +1052,33 @@ async function settingsView() {
     h(
       "form",
       { className: "stack", onsubmit: safely(save) },
-      h("label", {}, "DeepSeek key", h("input", { name: "key", type: "password", value: settings.key, autocomplete: "off", spellcheck: false })),
-      h(
-        "p",
-        { className: "quiet" },
-        "Saved only in this browser. When you press the button, the lesson's text goes to DeepSeek and nowhere else. ",
-        h("a", { href: "https://platform.deepseek.com/api_keys", target: "_blank", rel: "noreferrer" }, "Get a key"),
-      ),
-      h("label", {}, "Groq key (optional)", h("input", { name: "groqKey", type: "password", value: settings.groqKey, autocomplete: "off", spellcheck: false })),
-      h(
-        "p",
-        { className: "quiet" },
-        "Lessonbook understands speech on your computer. With a Groq key you can choose, each time it listens, to use Groq instead: faster and fewer mistakes, but the sound is sent to Groq. ",
-        h("a", { href: "https://console.groq.com/keys", target: "_blank", rel: "noreferrer" }, "Get a key"),
-      ),
+      canSeeKeys && [
+        h("label", {}, "DeepSeek key", h("input", { name: "key", type: "password", value: settings.key, autocomplete: "off", spellcheck: false })),
+        h(
+          "p",
+          { className: "quiet" },
+          "Saved only in this browser. When you press the button, the lesson's text goes to DeepSeek and nowhere else. ",
+          h("a", { href: "https://platform.deepseek.com/api_keys", target: "_blank", rel: "noreferrer" }, "Get a key"),
+        ),
+        h("label", {}, "Groq key (optional)", h("input", { name: "groqKey", type: "password", value: settings.groqKey, autocomplete: "off", spellcheck: false })),
+        h(
+          "p",
+          { className: "quiet" },
+          "Lessonbook understands speech on your computer. With a Groq key you can choose, each time it listens, to use Groq instead: faster and fewer mistakes, but the sound is sent to Groq. ",
+          h("a", { href: "https://console.groq.com/keys", target: "_blank", rel: "noreferrer" }, "Get a key"),
+        ),
+      ],
       h("label", {}, "AI model", choose("model", [["deepseek-flash", "Flash: fast and cheap"], ["deepseek-v4-pro", "Pro: costs more"]])),
       h("label", {}, "Write my notes in", choose("lang", [["English", "English"], ["French", "French"], ["Arabic", "Arabic"], ["same", "The lesson's language"]])),
       h("label", {}, "How I sound, and who I talk to", h("textarea", { name: "voice", dir: "auto", rows: 8, value: settings.voice })),
       h("button", { className: "main" }, "Save"),
     ),
+    canSeeKeys && lockView(settings),
     h(
       "section",
       {},
       h("h2", {}, "Backup"),
-      h("p", {}, "Removing the extension deletes your notes. Save a copy from time to time. Your key isn't in it."),
+      h("p", {}, "Removing the extension deletes your notes. While your book is open, a copy is saved by itself in its folder, my-lessons/backups, once a day when something changed. The last 14 days are kept. Your keys are never in it."),
       button(
         "Save a backup",
         safely(async () => download(`lessonbook-${new Date().toISOString().slice(0, 10)}.json`, await store.backup(), "application/json")),

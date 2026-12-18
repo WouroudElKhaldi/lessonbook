@@ -1,12 +1,14 @@
 // Everything stays in this browser: chrome.storage.local, one entry per lesson.
 import { call } from "./background-call.js";
+import { lockKeys, seal, unlockKeys } from "./lock.js";
 import { cleanAsked, cleanCourseNotes, cleanIdeas, cleanNotes } from "./notes.js";
 import { tidyCourse } from "./place.js";
 
 const PREFIX = "lesson:";
-const far = (method) => (value) => call("storage", method, value);
-const db = chrome.storage?.local ?? { get: far("get"), set: far("set"), remove: far("remove") }; // the hidden page has no storage of its own
+const far = (area) => Object.fromEntries(["get", "set", "remove"].map((method) => [method, (value) => call("storage", method, value, area)]));
+const db = chrome.storage?.local ?? far("local"); // the hidden page has no storage of its own
 db.setAccessLevel?.({ accessLevel: "TRUSTED_CONTEXTS" }); // the code we run inside web pages can't read your key
+const memory = chrome.storage?.session ?? far("session"); // forgotten when Chrome closes: your unlocked keys
 
 const DEFAULT_VOICE = "Curious, warm and direct. Explains things like telling a friend, with sarcastic but kind humour. Simple words, short sentences.";
 
@@ -16,9 +18,75 @@ const myVoice = () =>
     .then((r) => (r.ok ? r.text() : DEFAULT_VOICE))
     .catch(() => DEFAULT_VOICE);
 
+/** `locked`: your keys are locked with a passphrase. `unlocked`: and you typed it since Chrome opened, so they can be used. */
 export async function getSettings() {
-  const { settings = {} } = await db.get("settings");
-  return { key: "", groqKey: "", model: "deepseek-flash", lang: "English", speed: "1.5", spoken: "en", audible: true, engines: {}, ...settings, programs: cleanPrograms(settings.programs), voice: settings.voice || (await myVoice()).trim() };
+  const { settings: { locked, ...settings } = {} } = await db.get("settings");
+  const open = locked ? (await memory.get("unlocked")).unlocked : null;
+  return {
+    key: "",
+    groqKey: "",
+    model: "deepseek-flash",
+    lang: "English",
+    speed: "1.5",
+    spoken: "en",
+    audible: true,
+    engines: {},
+    ...settings,
+    ...(locked && { key: open?.keys.key ?? "", groqKey: open?.keys.groqKey ?? "" }),
+    locked: Boolean(locked),
+    unlocked: Boolean(open),
+    programs: cleanPrograms(settings.programs),
+    voice: settings.voice || (await myVoice()).trim(),
+  };
+}
+
+/** Saves your settings. With a lock, the keys are only saved locked, and only when they're unlocked: a locked key you can't see can't be erased. */
+export async function saveSettings({ key = "", groqKey = "", locked: _, unlocked: __, ...settings }) {
+  const { settings: { locked } = {} } = await db.get("settings");
+  if (!locked) return db.set({ settings: { ...settings, key, groqKey } });
+  const { unlocked } = await memory.get("unlocked");
+  let next = locked;
+  if (unlocked && (unlocked.keys.key !== key || unlocked.keys.groqKey !== groqKey)) {
+    next = await seal({ key, groqKey }, unlocked.secret, locked.salt, locked.rounds);
+    await memory.set({ unlocked: { ...unlocked, keys: { key, groqKey } } });
+  }
+  await db.set({ settings: { ...settings, locked: next } });
+}
+
+/** Locks your keys with a passphrase. They stay unlocked until Chrome closes. */
+export async function lock(passphrase) {
+  const { key, groqKey, locked, ...settings } = await getSettings();
+  if (locked) throw new Error("Your keys are already locked.");
+  if (!key && !groqKey) throw new Error("Add a key first: there's nothing to lock yet.");
+  const sealed = await lockKeys({ key, groqKey }, passphrase);
+  await memory.set({ unlocked: { keys: { key, groqKey }, secret: sealed.secret } });
+  await db.set({ settings: { ...withoutState(settings), locked: sealed.locked } });
+}
+const withoutState = ({ unlocked: _, ...settings }) => settings;
+
+export async function unlock(passphrase) {
+  const { settings: { locked } = {} } = await db.get("settings");
+  if (!locked) return;
+  await memory.set({ unlocked: await unlockKeys(locked, passphrase) });
+}
+
+/** Locks them again now, without waiting for Chrome to close. */
+export const lockNow = () => memory.remove("unlocked");
+
+/** Your keys are saved without a lock again. They must be unlocked first. */
+export async function removeLock() {
+  const { key, groqKey, unlocked, locked, ...settings } = await getSettings();
+  if (!locked) return;
+  if (!unlocked) throw new Error("Unlock your keys first.");
+  await db.set({ settings: { ...withoutState(settings), key, groqKey } });
+  await memory.remove("unlocked");
+}
+
+/** For a forgotten passphrase: the locked keys are deleted, so you can add them again. */
+export async function forgetKeys() {
+  const { settings: { locked: _, ...settings } = {} } = await db.get("settings");
+  await db.set({ settings: { ...settings, key: "", groqKey: "" } });
+  await memory.remove("unlocked");
 }
 /** What you are following: { id, name, about, content }. `content` says if you want content ideas from it. */
 function cleanPrograms(list) {
@@ -42,8 +110,6 @@ export async function deleteProgram(id) {
   if ((await allLessons()).some((l) => l.program === id)) throw new Error("This program still has lessons.");
   await saveSettings({ ...settings, programs: settings.programs.filter((p) => p.id !== id) });
 }
-
-export const saveSettings = (settings) => db.set({ settings });
 
 /** The same lesson must give the same address, whatever minute the video was at. */
 export function lessonId(address) {

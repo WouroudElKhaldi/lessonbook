@@ -11,6 +11,7 @@ import { inMyOrder } from "../book/sort.js";
 import { askJson } from "../extension/lib/ai.js";
 import { engineFor, GROQ_LEAST, groqEngine, groqUsage, pageWords, realSpeech, usesGroq } from "../extension/lib/engines.js";
 import { fileAddress, fileTitle, isFileLesson } from "../extension/lib/file.js";
+import { lockKeys, seal, unlockKeys } from "../extension/lib/lock.js";
 import { courseMarkdown, lessonFiles, lessonMarkdown } from "../extension/lib/markdown.js";
 import { askLesson, cleanAsked, cleanIdeas, cleanNotes, courseNotes, findIdeas, mergeConcepts, repairCues, takeNotes } from "../extension/lib/notes.js";
 import { courseTree, placeLesson, realName, slugs, tidyCourse } from "../extension/lib/place.js";
@@ -498,4 +499,16 @@ test("the book keeps your flashcards, highlights and daily backups", () => {
   assert.throws(() => shelf.backUp({ backup: { lessons: [] } }), /isn't a Lessonbook backup/);
   assert.deepEqual(openShelf(dir).lessons().map((l) => l.title), ["A"], "the book's files aren't lessons");
   rmSync(dir, { recursive: true });
+});
+
+test("keys locked with a passphrase: never saved as they are, and only the right passphrase opens them", async () => {
+  const keys = { key: "sk-deepseek-secret", groqKey: "gsk-groq-secret" };
+  await assert.rejects(lockKeys(keys, "short"), /at least 8/);
+  const { locked, secret } = await lockKeys(keys, "my long passphrase");
+  assert.doesNotMatch(JSON.stringify(locked), /secret|deepseek|groq/);
+  assert.deepEqual((await unlockKeys(locked, "my long passphrase")).keys, keys);
+  await assert.rejects(unlockKeys(locked, "my long passphrasE"), /isn't right/);
+  const changed = await seal({ key: "new", groqKey: "" }, secret, locked.salt, locked.rounds); // a new key, while unlocked
+  assert.notEqual(changed.iv, locked.iv);
+  assert.deepEqual((await unlockKeys(changed, "my long passphrase")).keys, { key: "new", groqKey: "" });
 });

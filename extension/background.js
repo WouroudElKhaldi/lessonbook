@@ -20,9 +20,9 @@ async function openWorker() {
 
 const STORAGE = new Set(["get", "set", "remove"]);
 const calls = {
-  storage: (method, value) => {
-    if (!STORAGE.has(method)) throw new Error("Not allowed.");
-    return chrome.storage.local[method](value);
+  storage: (method, value, area = "local") => {
+    if (!STORAGE.has(method) || (area !== "local" && area !== "session")) throw new Error("Not allowed.");
+    return chrome.storage[area][method](value);
   },
   address: async (tabId) => (await chrome.scripting.executeScript({ target: { tabId }, func: () => location.href }))[0]?.result,
   video: async (tabId, frameId, set) => (await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func: controlVideo, args: [set] }))[0]?.result,
@@ -43,8 +43,8 @@ const calls = {
   closeWorker: () => chrome.offscreen.closeDocument(),
 };
 
-chrome.runtime.onMessage.addListener((message, _sender, reply) => {
-  if (message?.to !== "background") return;
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message?.to !== "background" || !sender.url?.startsWith(chrome.runtime.getURL(""))) return; // only the extension's own pages, never code inside a web page
   Promise.resolve()
     .then(() => calls[message.name](...message.args))
     .then(

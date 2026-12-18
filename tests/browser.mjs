@@ -1,6 +1,6 @@
 // Loads the real extension in Chromium, on a small fake course, with a fake DeepSeek. Nothing here costs money.
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -140,6 +140,31 @@ try {
   await panel.getByLabel("DeepSeek key").fill("test-key");
   await click("Save");
   await panel.getByText("Saved.").waitFor();
+
+  // the key locked with a passphrase: never saved as it is. The rest of this test runs with it locked
+  await panel.getByLabel("Passphrase", { exact: true }).fill("garden-pass-1");
+  await panel.getByLabel("The same passphrase again").fill("garden-pass-2");
+  await click("Lock my keys");
+  await panel.getByText("The two passphrases aren't the same.").waitFor();
+  await panel.getByLabel("The same passphrase again").fill("garden-pass-1");
+  await click("Lock my keys");
+  await panel.getByText("Your keys are locked.").waitFor();
+  const unlocked = await panel.evaluate(() => chrome.storage.local.get(null));
+  assert.doesNotMatch(JSON.stringify(unlocked), /test-key/);
+  await click("Lock now");
+  await panel.getByText("Locked.", { exact: true }).waitFor();
+  await click("Lesson");
+  await click("Take notes from this page");
+  await panel.getByText("Your keys are locked. Type your passphrase here.").waitFor();
+  assert.equal(await panel.getByLabel("DeepSeek key").count(), 0, "a locked key isn't shown");
+  await panel.getByLabel("Passphrase", { exact: true }).fill("garden-pass-2");
+  await click("Unlock");
+  await panel.getByText("That passphrase isn't right.").waitFor();
+  await panel.getByLabel("Passphrase", { exact: true }).fill("garden-pass-1");
+  await click("Unlock");
+  await panel.getByText("Unlocked until Chrome closes.").waitFor();
+  assert.equal(await panel.getByLabel("DeepSeek key").inputValue(), "test-key");
+  await panel.screenshot({ path: join(shots, "settings-lock.png"), fullPage: true });
 
   // a lesson with captions
   await click("Lesson");
@@ -314,6 +339,12 @@ try {
   await big.goto("http://127.0.0.1:4951/"); // the page itself asks the extension, the panel isn't needed
   await big.locator(".cover").waitFor();
   assert.equal(shelf.lessons().length, 2);
+  // and a backup of everything, in the book's folder
+  const backups = join(work, "my-lessons/backups");
+  await until("a backup is saved", () => existsSync(backups) && readdirSync(backups).length === 1);
+  const kept = JSON.parse(readFileSync(join(backups, readdirSync(backups)[0]), "utf8"));
+  assert.equal(kept.lessons.length, 2);
+  assert.doesNotMatch(JSON.stringify(kept), /test-key/);
   assert.equal(await big.locator("#note").isVisible(), false);
   await big.screenshot({ path: join(shots, "book-shelf.png") });
   await big.locator(".cover").click();
@@ -445,10 +476,30 @@ try {
   await click("Take notes from this page");
   await panel.getByText("This video has no captions").waitFor();
   await panel.screenshot({ path: join(shots, "no-captions.png"), fullPage: true });
+  // Groq or this computer: Arabic starts on Groq when there's a key, and each language keeps its own choice
+  const engine = panel.getByLabel("Turn speech into text");
+  const spoken = panel.getByLabel("They speak");
+  assert.equal(await engine.inputValue(), "groq");
+  await panel.getByText("The sound is sent to Groq.").waitFor();
+  await engine.selectOption("local");
+  await panel.getByText("It happens on your computer, and the sound isn't sent anywhere.").waitFor();
+  await spoken.selectOption("en");
+  assert.equal(await engine.inputValue(), "local", "English starts on this computer");
+  await engine.selectOption("groq");
+  await spoken.selectOption("ar");
+  assert.equal(await engine.inputValue(), "local", "Arabic kept what was chosen for it");
+  await engine.selectOption("groq");
+  await panel.getByText("The sound is sent to Groq.").waitFor();
   await click("Get the words without playing it");
   await until("the sound became words", async () => (await panel.evaluate(async () => (await import("./lib/store.js")).allLessons())).some((l) => l.heard && l.cues[0]?.t === 2 && l.cues[0].text === "خود rest day."));
   assert.ok(sounds.length === 1 && Math.abs(sounds[0] / 32_000 - 12) < 0.5, `12 seconds of sound: ${sounds}`);
   assert.equal(await page.evaluate(() => document.querySelector("video").paused), true);
+  const after = await panel.evaluate(async () => {
+    const store = await import("./lib/store.js");
+    return { engines: (await store.getSettings()).engines, heardBy: (await store.allLessons()).find((l) => l.heard)?.heardBy };
+  });
+  assert.deepEqual(after, { engines: { ar: "groq" }, heardBy: ["groq"] }, "the choices are remembered, and the lesson says who wrote its words");
+  assert.doesNotMatch(JSON.stringify(await panel.evaluate(() => chrome.storage.local.get(null))), /test-key|test-groq/, "a key added while locked is locked too");
   await panel.getByText("Your notes are ready").or(panel.getByText("Saved in your folder")).first().waitFor();
   await click("Settings");
   await panel.getByLabel("DeepSeek key").waitFor();

@@ -36,7 +36,18 @@ export async function fillBook() {
     count++;
   }
   await sendCourses();
+  await sendBackup().catch(console.error); // a backup that fails mustn't stop your lessons from coming in
   return count;
+}
+
+/** A full backup in the book's folder, my-lessons/backups, once a day and only when something changed. Removing the extension deletes your notes: this copy stays. */
+async function sendBackup() {
+  const last = await fetch(`${BOOK}/backup`, { signal: AbortSignal.timeout(5_000) }).then((r) => (r.ok ? r.json() : null));
+  if (!last) return; // an older book, that doesn't keep backups
+  const backup = await store.backup();
+  if (last.version === (await versionOf(backup))) return;
+  const res = await fetch(`${BOOK}/backup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: backup, signal: AbortSignal.timeout(60_000) });
+  if (!res.ok) throw new Error(`Your book didn't keep the backup. ${(await res.json().catch(() => ({}))).error ?? ""}`);
 }
 
 /** The notes on whole courses go too. */
