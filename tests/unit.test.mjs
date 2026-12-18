@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { after, cleanProgress, lessonCards, nextReview, toReview } from "../book/cards.js";
 import { bookServer, openShelf } from "../book/server.mjs";
 import { inMyOrder } from "../book/sort.js";
 import { askJson } from "../extension/lib/ai.js";
@@ -436,5 +438,64 @@ test("notes on a whole course: from the lessons' notes, kept by the book", async
   assert.equal(kept.version, "v1");
   assert.equal(kept.notes.extra, undefined);
   assert.deepEqual(openShelf(dir).lessons(), [], "courses.json isn't a lesson");
+  rmSync(dir, { recursive: true });
+});
+
+test("flashcards come from the notes, and come back later each time you know them", () => {
+  const l = { id: "https://site.dev/a", notes: cleanNotes({ questions: [{ q: "Why?", a: "Because." }], terms: [{ term: "Habit", meaning: "Done without deciding." }], study: { mixUps: [{ wrong: "Small is slow.", right: "Small doesn't stop." }] }, concepts: [{ name: "Size", explanation: "Small.\n\nMore text.", why: "Bad days." }] }) };
+  const cards = lessonCards(l);
+  assert.deepEqual(cards.map((c) => [c.kind, c.front, c.back]), [["question", "Why?", "Because."], ["word", "Habit", "Done without deciding."], ["mix-up", "True or not? Small is slow.", "Small doesn't stop."], ["idea", "Explain: Size", "Small.\n\nBad days."]]);
+  assert.equal(new Set(cards.map((c) => c.id)).size, 4);
+
+  const day = 86_400_000;
+  let s = nextReview(undefined, "good", 0);
+  assert.deepEqual([s.interval, s.due], [1, day]);
+  s = nextReview(s, "good", day);
+  assert.equal(s.interval, 3);
+  s = nextReview(s, "good", 4 * day);
+  assert.equal(s.interval, 8); // 3 × 2.5
+  const forgot = nextReview(s, "again", 12 * day);
+  assert.deepEqual([forgot.reps, forgot.ease, forgot.due - 12 * day], [0, 2.3, 10 * 60_000]);
+  assert.ok(nextReview(s, "easy", 0).interval > nextReview(s, "good", 0).interval);
+  assert.ok(nextReview(s, "hard", 0).interval < nextReview(s, "good", 0).interval);
+  assert.equal(nextReview({ ease: 1.3 }, "hard", 0).ease, 1.3, "never below 1.3");
+  assert.deepEqual([after({ due: 10 * 60_000 }, 0), after({ due: day }, 0), after({ due: 3 * day }, 0), after({ due: 90 * day }, 0)], ["10 min", "1 day", "3 days", "3 months"]);
+
+  const [q, w, m, i] = cards;
+  const progress = { [q.id]: { due: 5 }, [w.id]: { due: 2 }, [m.id]: { due: 99 } };
+  assert.deepEqual(toReview(cards, progress, { now: 10, fresh: 20 }).map((c) => c.id), [w.id, q.id, i.id], "due first, oldest first, then new ones");
+  assert.deepEqual(toReview(cards, {}, { now: 10, fresh: 2 }).length, 2);
+  assert.equal(cleanProgress({ interval: 1, ease: 2.5, reps: 1, due: "soon" }), null);
+  assert.deepEqual(cleanProgress({ interval: -4, ease: 99, reps: 1, due: 5 }), { interval: 0, ease: 5, reps: 1, due: 5 });
+});
+
+test("the book keeps your flashcards, highlights and daily backups", () => {
+  const dir = mkdtempSync(join(tmpdir(), "book-"));
+  const lesson = { id: "https://site.dev/a", url: "https://site.dev/a", title: "A", notes: {} };
+  const shelf = openShelf(dir);
+  shelf.put({ version: "1", lesson });
+  const card = `${lesson.id}|word|Habit`;
+  assert.equal(shelf.grade({ id: card, grade: "good", now: 0 }).interval, 1);
+  assert.throws(() => shelf.grade({ id: card, grade: "perfect" }), /Again, hard, good or easy/);
+  assert.throws(() => shelf.grade({ id: "https://other.dev/x|word|Y", grade: "good" }), /isn't in your book/);
+  assert.equal(openShelf(dir).cards()[card].reps, 1, "kept after closing");
+
+  shelf.mark({ id: lesson.id, note: "Mine.", highlights: [{ id: "h1", part: "Summary", quote: "small steps", note: "yes", extra: "no" }, { id: "h2", quote: "  " }] });
+  assert.deepEqual(openShelf(dir).marks()[lesson.id], { note: "Mine.", highlights: [{ id: "h1", part: "Summary", quote: "small steps", note: "yes", at: "" }] });
+  assert.throws(() => shelf.mark({ id: "https://other.dev/x", note: "x" }), /isn't in your book/);
+  shelf.mark({ id: lesson.id, note: "", highlights: [] });
+  assert.deepEqual(openShelf(dir).marks(), {}, "nothing left, nothing kept");
+
+  const backup = { app: "lessonbook", version: 1, programs: [], lessons: [{ id: "x" }], courses: [] };
+  assert.equal(shelf.lastBackup().version, "");
+  for (let d = 1; d <= 16; d++) shelf.backUp({ backup, today: `2026-12-${String(d).padStart(2, "0")}` });
+  const files = readdirSync(join(dir, "backups"));
+  assert.equal(files.length, 14);
+  assert.equal(files[0], "lessonbook-2026-12-03.json");
+  assert.equal(shelf.lastBackup().version, createHash("sha256").update(JSON.stringify(backup, null, 2)).digest("hex"), "the extension can tell nothing changed");
+  assert.equal(shelf.backUp({ backup: { ...backup, lessons: [] }, today: "2026-12-16" }).file, "");
+  assert.match(readFileSync(join(dir, "backups/lessonbook-2026-12-16.json"), "utf8"), /"id": "x"/, "an empty backup never replaces a real one");
+  assert.throws(() => shelf.backUp({ backup: { lessons: [] } }), /isn't a Lessonbook backup/);
+  assert.deepEqual(openShelf(dir).lessons().map((l) => l.title), ["A"], "the book's files aren't lessons");
   rmSync(dir, { recursive: true });
 });

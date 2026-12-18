@@ -1,4 +1,5 @@
-// Three pages: the shelf (every program and course), a course (its contents), and a lesson.
+// Four pages: the shelf (every program and course), a course (its contents), a lesson, and flashcards.
+import { after, GRADES, lessonCards, nextReview, toReview } from "/book/cards.js";
 import { arrange } from "/book/order.js";
 import { exportLesson, FORMATS, wholeLesson } from "/book/export.js";
 import { PARTS, prose } from "/book/parts.js";
@@ -16,6 +17,10 @@ let arranging = false;
 let part = "Summary";
 let loaded = "";
 let courseNotes = {}; // notes on whole courses, by course key
+let cards = {}; // when each flashcard comes back, by card id
+let review = null; // the flashcards being reviewed now: { key, queue, done, open }
+let marks = {}; // your own highlights and notes, by lesson id
+let shownLesson = null;
 
 const link = (page, id) => `#${page}/${encodeURIComponent(id)}`;
 const many = (n, word) => (n === 1 ? `1 ${word}` : `${n} ${word}s`);
@@ -96,16 +101,29 @@ function shelf() {
   }
   const last = lessons.find((l) => l.id === localStorage.getItem("last"));
   const next = last && !last.read ? last : lessons.find((l) => !l.read);
+  const toSee = toReview(cardsOf(lessons), cards).length;
   return [
     h("header", { className: "stack" }, h("h1", {}, "Everything I'm learning"), h("p", { className: "quiet" }, `${many(lessons.length, "lesson")} in ${many(courses.length, "course")}. ${readIn(lessons)} read.`)),
-    next &&
-      h(
-        "a",
-        { className: "next", href: link("lesson", next.id) },
-        h("span", { className: "label" }, next === last ? "Keep reading" : "Read next"),
-        h("strong", { dir: "auto" }, next.title),
-        h("span", { className: "quiet", dir: "auto" }, next.course),
-      ),
+    h(
+      "div",
+      { className: "starts" },
+      next &&
+        h(
+          "a",
+          { className: "next", href: link("lesson", next.id) },
+          h("span", { className: "label" }, next === last ? "Keep reading" : "Read next"),
+          h("strong", { dir: "auto" }, next.title),
+          h("span", { className: "quiet", dir: "auto" }, next.course),
+        ),
+      cardsOf(lessons).length > 0 &&
+        h(
+          "a",
+          { className: "next", href: link("cards", "") },
+          h("span", { className: "label" }, "Flashcards"),
+          h("strong", {}, toSee ? `${many(toSee, "card")} to review` : "Nothing to review now"),
+          h("span", { className: "quiet" }, "From the questions, words and ideas in your notes"),
+        ),
+    ),
     ...programs.map((p) =>
       h(
         "section",
@@ -127,7 +145,7 @@ const row = (l, under = l.notes.summary.oneLine) =>
   );
 
 function results(query) {
-  const words = (l) => JSON.stringify([l.title, l.course, l.group, l.program.name, l.myNotes, l.notes, l.ideas, l.text, l.cues.map((c) => c.text).join(" ")]);
+  const words = (l) => JSON.stringify([l.title, l.course, l.group, l.program.name, l.myNotes, marks[l.id], l.notes, l.ideas, l.text, l.cues.map((c) => c.text).join(" ")]);
   const found = lessons.filter((l) => words(l).toLowerCase().includes(query));
   if (!found.length) return [h("h1", {}, "Nothing found"), prose("Try another word, or a shorter one.")];
   return [h("h1", {}, `${many(found.length, "lesson")} found`), h("div", {}, found.map((l) => row(l, [l.program.name, l.course].filter(Boolean).join(" › "))))];
@@ -141,6 +159,7 @@ function course(c) {
     return arrangePage(c.name, sections, (ids) => ({ course: c.key, lessons: ids }));
   }
   const next = c.lessons.find((l) => !l.read);
+  const toSee = toReview(cardsOf(c.lessons), cards).length;
   return [
     h(
       "header",
@@ -153,6 +172,7 @@ function course(c) {
       "div",
       { className: "row" },
       next && h("a", { className: "go", href: link("lesson", next.id) }, readIn(c.lessons) ? "Keep reading" : "Start reading"),
+      cardsOf(c.lessons).length > 0 && h("a", { className: "to-cards", href: link("cards", c.key) }, toSee ? `Review ${many(toSee, "flashcard")}` : "Flashcards"),
       c.lessons.length > 1 && arrangeButton(),
     ),
     wholeCourse(courseNotes[c.key]),
@@ -218,6 +238,9 @@ function lesson(l) {
     part = name;
     draw();
   };
+  const page = h("div", { className: "page" }, ...PARTS[part](l));
+  for (const x of marks[l.id]?.highlights ?? []) if (x.part === part) markQuote(page, x.quote);
+  for (const d of page.querySelectorAll("details:has(mark)")) d.open = true; // what you highlighted is never folded away
   return [
     contents(c, l),
     h(
@@ -231,7 +254,8 @@ function lesson(l) {
       ),
       l.until && h("p", { className: "taught" }, `Only part of the video: ${l.until}.`),
       h("div", { className: "parts", role: "group", "aria-label": "Parts of the lesson" }, Object.keys(PARTS).map((name) => button(name, choose(name), "", { "aria-pressed": String(name === part) }))),
-      h("div", { className: "page" }, ...PARTS[part](l)),
+      page,
+      mine(l, choose),
       h("div", {}, button(l.read ? "Read. Mark as not read" : "I've read it", () => post("/read", { id: l.id, read: !l.read }), l.read ? "plain" : "main")),
       h("nav", { className: "turn", "aria-label": "Other lessons" }, turn(c.lessons[at - 1], "Before"), turn(c.lessons[at + 1], "Next")),
       h("div", { className: "row small", role: "group", "aria-label": "Export this lesson" }, "Export this lesson:", Object.keys(FORMATS).map((format) => exportButton(l, format))),
@@ -239,6 +263,158 @@ function lesson(l) {
     ),
   ];
 }
+
+// ---------- flashcards ----------
+
+const cardsOf = (list) => list.flatMap(lessonCards);
+const KINDS = { question: "Question", word: "Word", "mix-up": "Easy to mix up", idea: "Idea" };
+const GRADE_NAMES = { again: "Again", hard: "Hard", good: "Good", easy: "Easy" };
+
+/** One card at a time: you try to remember, look at the answer, and say how it went. `key` is a course, or "" for everything. */
+function flashcards(key) {
+  const c = courses.find((x) => x.key === key);
+  const scope = cardsOf(c ? c.lessons : lessons);
+  if (review?.key !== key) review = { key, queue: toReview(scope, cards), done: 0, open: false };
+  const card = review.queue[0];
+  const header = h(
+    "header",
+    { className: "stack" },
+    h("p", { className: "quiet", dir: "auto" }, h("a", { href: "#" }, "My book"), c && [" › ", h("a", { href: link("course", c.key) }, c.name)]),
+    h("h1", {}, "Flashcards"),
+    card && h("p", { className: "quiet" }, `${many(review.queue.length, "card")} left. Space shows the answer, then 1 to 4.`),
+  );
+  if (!card) {
+    const soonest = scope.map((x) => cards[x.id]).filter(Boolean).sort((a, b) => a.due - b.due)[0];
+    return [header, prose(review.done ? `Done: you reviewed ${many(review.done, "card")}.` : "Nothing to review now."), soonest && prose(`The next one comes back in ${after(soonest)}.`), h("div", { className: "row" }, h("a", { className: "go", href: c ? link("course", c.key) : "#" }, "Back to my book"))];
+  }
+  const from = lessons.find((l) => l.id === card.lesson);
+  const show = () => {
+    review.open = true;
+    draw();
+    document.querySelector(".grades button")?.focus();
+  };
+  return [
+    header,
+    h(
+      "div",
+      { className: "card" },
+      h("p", { className: "quiet", dir: "auto" }, `${KINDS[card.kind]} · `, h("a", { href: link("lesson", from.id) }, from.title)),
+      h("p", { className: "front", dir: "auto" }, card.front),
+      review.open && h("div", { className: "back stack" }, ...card.back.split(/\n\s*\n/).map(prose)),
+    ),
+    review.open
+      ? h("div", { className: "row grades", role: "group", "aria-label": "How did it go?" }, GRADES.map((g, n) => button(`${n + 1} ${GRADE_NAMES[g]} · ${after(nextReview(cards[card.id], g))}`, () => answer(card, g), g === "good" ? "main" : "plain")))
+      : h("div", { className: "row" }, button("Show the answer", show, "main")),
+  ];
+}
+
+async function answer(card, grade) {
+  const res = await fetch("/cards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: card.id, grade }) }).catch(() => null);
+  if (!res?.ok) return say("That answer wasn't saved. Is the book's black window still open? Double-click OPEN-MY-BOOK, then try again.");
+  say("");
+  cards = { ...cards, [card.id]: await res.json() };
+  review.queue.shift();
+  if (grade === "again") review.queue.push(card); // once more before the end
+  review.done++;
+  review.open = false;
+  draw();
+  document.querySelector(".card + .row button")?.focus();
+}
+
+addEventListener("keydown", (e) => {
+  if (!review || !location.hash.startsWith("#cards/") || e.target.closest?.("input, textarea, select") || e.ctrlKey || e.metaKey || e.altKey) return;
+  const buttons = [...document.querySelectorAll(".grades button")];
+  if (!review.open && (e.key === " " || e.key === "Enter") && review.queue.length && !e.target.closest?.("a, button")) {
+    e.preventDefault();
+    document.querySelector(".card + .row button")?.click();
+  } else if (review.open && /^[1-4]$/.test(e.key)) buttons[Number(e.key) - 1]?.click();
+});
+
+// ---------- your own highlights ----------
+
+/** Wraps the quote in <mark>, wherever it is in the page, even across lines and bold words. False when the text isn't there anymore. */
+function markQuote(root, quote) {
+  const target = quote.replace(/\s+/g, "");
+  const letters = []; // [text node, offset] of each letter that isn't a space
+  let flat = "";
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    for (let i = 0; i < n.data.length; i++) {
+      if (/\s/.test(n.data[i])) continue;
+      letters.push([n, i]);
+      flat += n.data[i];
+    }
+  }
+  const at = target ? flat.indexOf(target) : -1;
+  if (at < 0) return false;
+  const inside = letters.slice(at, at + target.length);
+  const nodes = [...new Set(inside.map(([n]) => n))];
+  for (const n of nodes) {
+    const mine = inside.filter(([x]) => x === n);
+    const range = document.createRange();
+    range.setStart(n, mine[0][1]);
+    range.setEnd(n, mine.at(-1)[1] + 1);
+    range.surroundContents(h("mark"));
+  }
+  return true;
+}
+
+const saveMarks = (l, changes) => post("/marks", { id: l.id, ...(marks[l.id] ?? { note: "", highlights: [] }), ...changes });
+
+/** What you wrote and marked, apart from what the AI wrote. */
+function mine(l, choose) {
+  const m = marks[l.id] ?? { note: "", highlights: [] };
+  const change = (id, note) => saveMarks(l, { highlights: m.highlights.map((x) => (x.id === id ? { ...x, note } : x)) });
+  const remove = (id) => saveMarks(l, { highlights: m.highlights.filter((x) => x.id !== id) });
+  return h(
+    "section",
+    { className: "mine stack" },
+    h("h2", {}, "Mine"),
+    h("p", { className: "quiet" }, "Select words in the lesson to highlight them. Only what you write goes here."),
+    ...m.highlights.map((x) =>
+      h(
+        "div",
+        { className: "highlight stack" },
+        h("blockquote", { dir: "auto" }, x.quote),
+        h("div", { className: "row small" }, PARTS[x.part] && x.part !== part ? button(`In ${x.part}`, choose(x.part)) : h("span", { className: "quiet" }, `In ${x.part}`), button("Remove the highlight", () => remove(x.id), "plain danger")),
+        h("textarea", { "aria-label": "My note on this", dir: "auto", rows: 2, value: x.note, placeholder: "Why it matters to me…", onchange: (e) => change(x.id, e.target.value) }),
+      ),
+    ),
+    h("label", { className: "stack" }, "My notes", h("textarea", { dir: "auto", rows: 4, value: m.note, onchange: (e) => saveMarks(l, { note: e.target.value }) })),
+  );
+}
+
+// a button by the words you select
+const marker = h("button", { type: "button", className: "main marker", hidden: true }, "Highlight");
+document.body.append(marker);
+marker.addEventListener("pointerdown", (e) => e.preventDefault()); // keeps the words selected
+function placeMarker() {
+  const selected = getSelection();
+  const page = document.querySelector(".lesson .page");
+  const quote = selected.toString().trim();
+  if (!shownLesson || !page || selected.isCollapsed || !quote || quote.length > 2000 || !page.contains(selected.anchorNode) || !page.contains(selected.focusNode)) {
+    marker.hidden = true;
+    return;
+  }
+  const box = selected.getRangeAt(0).getBoundingClientRect();
+  marker.style.top = `${Math.max(8, box.top - 52)}px`;
+  marker.style.left = `${Math.min(innerWidth - 70, Math.max(70, box.left + box.width / 2))}px`;
+  marker.hidden = false;
+}
+let selecting;
+document.addEventListener("selectionchange", () => {
+  clearTimeout(selecting);
+  selecting = setTimeout(placeMarker, 150);
+});
+addEventListener("scroll", placeMarker, { passive: true });
+marker.addEventListener("click", async () => {
+  const quote = getSelection().toString().trim();
+  const l = shownLesson;
+  getSelection().removeAllRanges();
+  marker.hidden = true;
+  const highlights = marks[l.id]?.highlights ?? [];
+  await saveMarks(l, { highlights: [...highlights, { id: crypto.randomUUID(), part, quote, note: "", at: new Date().toISOString() }] });
+});
 
 // ---------- drawing ----------
 
@@ -250,8 +426,10 @@ function draw() {
   const toPrint = page === "print" && lessons.find((l) => l.id === name); // what the PDF is made from
   if (toPrint) return view.replaceChildren(h("main", {}, wholeLesson(toPrint)));
   const theCourse = page === "course" && courses.find((c) => c.key === name);
-  document.title = query ? "Search" : theLesson ? theLesson.title : theCourse ? theCourse.name : "My book";
+  shownLesson = !query && theLesson ? theLesson : null;
+  document.title = query ? "Search" : theLesson ? theLesson.title : theCourse ? theCourse.name : page === "cards" ? "Flashcards" : "My book";
   if (query) return view.replaceChildren(h("main", {}, ...results(query)));
+  if (page === "cards" && lessons.length) return view.replaceChildren(h("main", { className: "review" }, ...flashcards(name)));
   if (theLesson) {
     localStorage.setItem("last", theLesson.id);
     return view.replaceChildren(h("main", { className: "lesson" }, ...lesson(theLesson)));
@@ -266,10 +444,12 @@ async function load() {
   const order = await fetch("/order")
     .then((r) => (r.ok ? r.json() : {}))
     .catch(() => ({}));
-  courseNotes = await fetch("/courses")
-    .then((r) => (r.ok ? r.json() : {}))
-    .catch(() => ({}));
-  const now = text + JSON.stringify(order) + JSON.stringify(courseNotes);
+  const json = (where) =>
+    fetch(where)
+      .then((r) => (r.ok ? r.json() : {}))
+      .catch(() => ({}));
+  [courseNotes, cards, marks] = await Promise.all([json("/courses"), json("/cards"), json("/marks")]);
+  const now = text + JSON.stringify(order) + JSON.stringify(courseNotes) + JSON.stringify(marks); // not the cards: an answer mustn't redraw the page
   if (now === loaded) return; // nothing new: don't close what you're reading
   loaded = now;
   const all = JSON.parse(text).sort((a, b) => a.program.name.localeCompare(b.program.name) || a.course.localeCompare(b.course));
@@ -302,6 +482,7 @@ search.addEventListener("input", () => {
 addEventListener("hashchange", () => {
   part = "Summary";
   arranging = false;
+  review = null;
   search.value = "";
   draw();
   scrollTo(0, 0);

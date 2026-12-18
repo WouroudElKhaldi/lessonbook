@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { cleanAsked, cleanCourseNotes, cleanIdeas, cleanNotes } from "../extension/lib/notes.js";
+import { cleanProgress, GRADES, nextReview } from "./cards.js";
 
 const PORT = Number(process.env.BOOK_PORT ?? 4950); // the extension only knows 4950, the tests use another one
 const HERE = `http://127.0.0.1:${PORT}`;
@@ -40,6 +41,16 @@ function readLesson(l) {
   };
 }
 
+/** What you marked in a lesson yourself: { note, highlights: [{ id, part, quote, note, at }] }. Kept apart from what the AI wrote. */
+export function cleanMarks(m) {
+  const short = (v, max) => text(v).slice(0, max);
+  const highlights = (Array.isArray(m?.highlights) ? m.highlights : [])
+    .filter((x) => text(x?.quote).trim() && text(x.id))
+    .slice(0, 500)
+    .map((x) => ({ id: short(x.id, 64), part: short(x.part, 40), quote: short(x.quote, 2000), note: short(x.note, 20_000), at: short(x.at, 40) }));
+  return { note: short(m?.note, 100_000), highlights };
+}
+
 function readOrder({ courses, lessons }) {
   const ids = (v) => (Array.isArray(v) && v.every((id) => typeof id === "string") ? v : fail(400, "This isn't an order."));
   return { courses: ids(courses), lessons: Object.fromEntries(Object.entries(lessons).filter(([, v]) => ids(v).length)) };
@@ -56,6 +67,19 @@ export function openShelf(dir) {
   try {
     courseNotes = JSON.parse(fs.readFileSync(coursesFile, "utf8"));
   } catch {} // none yet
+  const cardsFile = path.join(dir, "cards.json");
+  let cards = {}; // the flashcards you answered: { card id: { interval, ease, reps, due } }
+  try {
+    cards = Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(cardsFile, "utf8"))).flatMap(([id, s]) => (cleanProgress(s) ? [[id, cleanProgress(s)]] : [])));
+  } catch {} // none yet
+  const marksFile = path.join(dir, "marks.json");
+  let marks = {}; // your highlights and notes, by lesson id
+  try {
+    marks = JSON.parse(fs.readFileSync(marksFile, "utf8"));
+  } catch {} // none yet
+  const backups = path.join(dir, "backups");
+  const backupFiles = () => (fs.existsSync(backups) ? fs.readdirSync(backups).filter((n) => /^lessonbook-\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort() : []);
+  const hash = (t) => createHash("sha256").update(t).digest("hex");
   let order = { courses: [], lessons: {} }; // your own order: course keys, and lesson ids for each course
   try {
     order = readOrder(JSON.parse(fs.readFileSync(orderFile, "utf8")));
@@ -71,7 +95,7 @@ export function openShelf(dir) {
     }
   }
   const write = (file, value) => {
-    fs.writeFileSync(`${file}.new`, JSON.stringify(value)); // a crash in the middle can't break the old file
+    fs.writeFileSync(`${file}.new`, typeof value === "string" ? value : JSON.stringify(value)); // a crash in the middle can't break the old file
     fs.renameSync(`${file}.new`, file);
   };
   const save = (entry) => {
@@ -102,15 +126,47 @@ export function openShelf(dir) {
       courseNotes = { ...courseNotes, [key]: { key, name: text(name), savedAt: text(savedAt), version: text(version), notes: cleanCourseNotes(notes) } };
       write(coursesFile, courseNotes);
     },
+    cards: () => cards,
+    /** You answered a card. When it comes back is worked out here, so the page can't save nonsense. */
+    grade({ id, grade, now = Date.now() }) {
+      if (!GRADES.includes(grade)) fail(400, "Again, hard, good or easy?");
+      find(text(id).split("|")[0]); // only cards of lessons that are in the book
+      cards = { ...cards, [id]: nextReview(cards[id], grade, now) };
+      write(cardsFile, cards);
+      return cards[id];
+    },
+    marks: () => marks,
+    mark({ id, note, highlights }) {
+      find(id);
+      const clean = cleanMarks({ note, highlights });
+      marks = { ...marks, [id]: clean };
+      if (!clean.note && !clean.highlights.length) delete marks[id];
+      write(marksFile, marks);
+    },
+    /** The version of the newest backup, so the same one isn't sent again. */
+    lastBackup: () => {
+      const last = backupFiles().at(-1);
+      return { version: last ? hash(fs.readFileSync(path.join(backups, last), "utf8")) : "" };
+    },
+    /** One backup a day, in backups/, and the last 14 days are kept. An empty one never replaces a real one. */
+    backUp({ backup, today = new Date().toLocaleDateString("sv") }) {
+      if (backup?.app !== "lessonbook" || !Array.isArray(backup.lessons)) fail(400, "This isn't a Lessonbook backup.");
+      if (!backup.lessons.length) return { file: "" };
+      fs.mkdirSync(backups, { recursive: true });
+      const name = `lessonbook-${today}.json`;
+      write(path.join(backups, name), JSON.stringify(backup, null, 2));
+      for (const old of backupFiles().slice(0, -14)) fs.rmSync(path.join(backups, old));
+      return { file: path.join(backups, name) };
+    },
   };
 }
 
-async function body(req) {
+async function body(req, limit = 30e6) {
   const chunks = [];
   let size = 0;
   for await (const c of req) {
     size += c.length;
-    if (size > 30e6) fail(413, "This lesson is too big.");
+    if (size > limit) fail(413, "This is too big.");
     chunks.push(c);
   }
   try {
@@ -155,6 +211,15 @@ export function bookServer(shelf) {
     "POST /remove": async (req) => shelf.remove(await body(req)),
     "GET /courses": () => shelf.courses(),
     "POST /courses": async (req) => shelf.putCourse(await body(req)),
+    "GET /cards": () => shelf.cards(),
+    "POST /cards": async (req) => {
+      const { id, grade } = await body(req);
+      return shelf.grade({ id, grade });
+    },
+    "GET /marks": () => shelf.marks(),
+    "POST /marks": async (req) => shelf.mark(await body(req)),
+    "GET /backup": () => shelf.lastBackup(),
+    "POST /backup": async (req) => shelf.backUp({ backup: await body(req, 300e6) }),
   };
   return http.createServer(async (req, res) => {
     const reply = (status, type, data) =>

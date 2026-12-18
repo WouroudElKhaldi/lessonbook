@@ -347,6 +347,51 @@ try {
     await file.saveAs(saved);
     assert.ok(readFileSync(saved, "utf8").startsWith(start), format);
   }
+  // your own highlight and note, kept apart from the AI's
+  await big.getByRole("button", { name: "Summary", exact: true }).click();
+  await big.locator(".one").evaluate((el) => {
+    const range = document.createRange();
+    range.setStart(el.firstChild, 0);
+    range.setEnd(el.firstChild, 11);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  });
+  await big.getByRole("button", { name: "Highlight", exact: true }).click();
+  await big.locator(".page mark", { hasText: "Small steps" }).waitFor();
+  await big.getByRole("textbox", { name: "My note on this" }).fill("Like my old bike.");
+  await big.getByRole("textbox", { name: "My note on this" }).blur();
+  await until("the highlight is kept", () => Object.values(shelf.marks())[0]?.highlights[0]?.note === "Like my old bike.");
+  await big.getByRole("button", { name: "Explanation", exact: true }).click();
+  assert.equal(await big.locator(".page mark").count(), 0, "a highlight stays in its own part");
+  await big.getByRole("button", { name: "In Summary" }).click();
+  await big.locator(".page mark", { hasText: "Small steps" }).waitFor();
+  await big.screenshot({ path: join(shots, "book-highlight.png"), fullPage: true });
+  await big.getByRole("searchbox").fill("old bike");
+  await big.getByText("1 lesson found").waitFor(); // your notes can be searched
+  await big.getByRole("searchbox").fill("");
+  await big.getByRole("searchbox").dispatchEvent("input");
+
+  // flashcards from the notes, with the keyboard
+  await big.locator(".brand").click();
+  await big.locator(".next", { hasText: "Flashcards" }).click();
+  await big.getByRole("heading", { name: "Flashcards" }).waitFor();
+  const cardsLeft = async () => Number((await big.getByText(/cards? left/).innerText()).match(/\d+/)[0]);
+  const total = await cardsLeft();
+  assert.ok(total >= 8, `two lessons, at least 4 cards each: ${total}`);
+  await big.keyboard.press("Space");
+  await big.locator(".card .back").waitFor();
+  await big.screenshot({ path: join(shots, "book-flashcard.png") });
+  await big.getByRole("button", { name: /^3 Good · 1 day$/ }).waitFor();
+  await big.keyboard.press("3");
+  await until("the answer is kept", () => Object.values(shelf.cards()).some((s) => s.interval === 1 && s.reps === 1));
+  assert.equal(await cardsLeft(), total - 1);
+  await big.keyboard.press("Space");
+  await big.getByRole("button", { name: /^1 Again · 10 min$/ }).click();
+  assert.equal(await cardsLeft(), total - 1, "a card you forgot comes back before the end");
+  await big.goBack();
+  await big.goBack();
+  await big.getByRole("heading", { name: "Small Steps Beat Big Plans" }).waitFor();
+
   await big.getByRole("button", { name: "I've read it" }).click();
   await big.getByRole("button", { name: "Read. Mark as not read" }).waitFor();
   await big.locator(".turn a").click();
@@ -359,7 +404,7 @@ try {
   assert.equal(await big.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await big.screenshot({ path: join(shots, "book-phone.png") });
   // a removed lesson doesn't come back by itself
-  await big.getByRole("button", { name: "Remove" }).click();
+  await big.getByRole("button", { name: "Remove", exact: true }).click();
   await until("the lesson is gone", () => shelf.lessons().length === 1);
   await big.locator(".line", { hasText: "Rest day" }).waitFor();
   assert.equal(await panel.evaluate(async () => (await import("./lib/book.js")).fillBook()), 0);
@@ -411,8 +456,8 @@ try {
   // start fresh: no lesson stays, the key and the programs do
   await click("Delete all lessons");
   await panel.getByText("Every lesson is deleted.").waitFor();
-  const left = await panel.evaluate(async () => Object.keys(await chrome.storage.local.get(null)));
-  assert.deepEqual(left, ["settings"]);
+  const left = await panel.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).sort());
+  assert.deepEqual(left, ["groqUse", "settings"], "the Groq meter isn't a lesson, so it stays");
   assert.equal(await panel.getByLabel("DeepSeek key").inputValue(), "test-key");
 
   assert.deepEqual(errors, []);
